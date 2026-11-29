@@ -8,7 +8,7 @@ SERVER ?= ../server/build/ngspades-server
 all: site pdf
 
 help:
-	@echo "gen       regenerate the API checklist, config tables, command table, coverage"
+	@echo "gen       regenerate the API checklist, config tables, command table, coverage, the notes from ../docs"
 	@echo "site      HTML of every chapter and the landing page in site/"
 	@echo "pdf       a PDF a chapter in site/pdf/ and site/ngspades-server-manual.pdf"
 	@echo "check     API coverage, Lua examples, links, placeholders"
@@ -19,6 +19,7 @@ help:
 gen:
 	python3 tools/extract_api.py
 	python3 tools/gen_config.py
+	python3 tools/gen_docs.py
 	python3 tools/gen_commands.py
 	python3 tools/check.py --gen
 
