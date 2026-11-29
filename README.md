@@ -154,7 +154,7 @@ cd server && docker compose up -d      # the server in a container (~16 MB, from
 
 | | |
 | --- | --- |
-| [The documentation site](https://ngspades.github.io/server/) | all of it as HTML and PDF: the user manual (install, configure, run, administer), the complete Lua plugin reference, and the notes below (hosting, RCON, bots, the 0.75 profile, protocol 1.0, the implementers' guides). The Typst sources are in [manual/](manual/) (`cd manual && make site`); the notes are the files of [docs/](docs/), rendered from them |
+| [The documentation site](https://ngspades.github.io/server/) | all of it as HTML and PDF: the user manual (install, configure, run, administer), the complete Lua plugin reference, and the notes below (hosting, RCON, bots, the 0.75 profile). The Typst sources are in [manual/](manual/) (`cd manual && make site`); the notes are the files of [docs/](docs/), rendered from them |
 | [docs/protocol-1.0.md](docs/protocol-1.0.md) | protocol 1.0: the wire, every packet, the join, the entities |
 | [docs/implementers/](docs/implementers/) | writing a compatible client or server, for 0.75 and for 1.0 |
 | [docs/plan-075-server.md](docs/plan-075-server.md) | the 0.75 profile: what it speaks and what it leaves out |

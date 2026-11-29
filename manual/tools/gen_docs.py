@@ -21,15 +21,8 @@ NOTES = {
     "map-memory.md": "18-map-memory",
     "bots.md": "19-bots-design",
     "plan-075-server.md": "20-plan-075-server",
-    "protocol-1.0.md": "21-protocol-1-0",
-    "implementers/README.md": "22-implementers",
-    "implementers/client-1.0.md": "23-implementers-client-1-0",
-    "implementers/server-1.0.md": "24-implementers-server-1-0",
-    "implementers/client-0.75.md": "25-implementers-client-0-75",
-    "implementers/server-0.75.md": "26-implementers-server-0-75",
 }
 by_name = {pathlib.PurePath(k).name: v for k, v in NOTES.items()}
-by_name["README.md"] = NOTES["implementers/README.md"]
 
 bad = 0
 for note, slug in NOTES.items():
