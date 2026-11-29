@@ -2,7 +2,7 @@
 #import "/template.typ": *
 #import "/chapters.typ": chapters
 #chapter-page("index", "ngspades-server manual")[
-  The user manual and the Lua plugin reference of *ngspades-server*, the game server of ngspades: install it, configure it, run it for a community, and write plugins and game modes for it.
+  The documentation of *ngspades-server*, the game server of Nexgen Spades: the user manual (install it, configure it, run it for a community), the Lua plugin reference (plugins and game modes), and the notes on hosting, the remote console, the bots, the 0.75 profile, protocol 1.0 and writing a compatible client or server. The protocol itself, for anyone writing a client, is documented in its own repository: #link("https://ngspades.github.io/protocol/")[ngspades.github.io/protocol].
 
   #html.elem("div", attrs: (class: "cards"))[
     #for c in chapters {

@@ -169,6 +169,52 @@ Read by the 1.0 profile only.
   (`spawn_near_max`, `number`, `50.0`, [A zombie respawns between #raw("spawn_near_min") and this many blocks from a living survivor.], [both], "-"),
 ))
 
+=== `[ctf]`
+
+The time limit of the point-scored modes: match\_seconds in the mode's own section (30..86400). When it runs out the match ends by the score (a tie is a draw), and the clients hear the closing music in the last 5 seconds. A match never runs for ever; arena, ptb and zombie play rounds (their own round\_seconds), creative has no end. /extend adds time.
+
+#config-table((
+  (`match_seconds`, `int`, `1200`, [classic CTF], [both], `SP_MATCH_SECONDS`),
+))
+
+=== `[babel]`
+
+#config-table((
+  (`match_seconds`, `int`, `1200`, [See the section text.], [both], `SP_MATCH_SECONDS`),
+))
+
+=== `[ngctf]`
+
+Read by the 1.0 profile only.
+
+#config-table((
+  (`match_seconds`, `int`, `1200`, [next gen CTF], [1.0], `SP_MATCH_SECONDS`),
+))
+
+=== `[tc]`
+
+Read by the 1.0 profile only.
+
+#config-table((
+  (`match_seconds`, `int`, `1200`, [territory control], [1.0], `SP_MATCH_SECONDS`),
+))
+
+=== `[tdm]`
+
+Read by the 1.0 profile only.
+
+#config-table((
+  (`match_seconds`, `int`, `900`, [team deathmatch], [1.0], `SP_MATCH_SECONDS`),
+))
+
+=== `[koth]`
+
+Read by the 1.0 profile only.
+
+#config-table((
+  (`match_seconds`, `int`, `900`, [king of the hill], [1.0], `SP_MATCH_SECONDS`),
+))
+
 === `[arena]`
 
 Arena rounds (no respawns, Counter-Strike maps). A map's own #raw("[arena]") table and its #raw(".txt") narrow these down for that map.
@@ -190,13 +236,13 @@ Plant the Bomb rounds (#raw("--gamemode ptb")). The map's #raw("[ptb]") table wi
 Read by the 1.0 profile only.
 
 #config-table((
-  (`freeze_seconds`, `int`, `8`, [behind the closed gates before a round (1..60)], [1.0], `SP_PTB_FREEZE_SECONDS`),
+  (`freeze_seconds`, `int`, `15`, [Counter-Strike: Global Offensive's competitive rules (MR15, 5 v 5: a team holds 5 people at most, bots included) behind the closed gates before a round (1..60)], [1.0], `SP_PTB_FREEZE_SECONDS`),
   (`round_seconds`, `int`, `115`, [1:55; unplanted when it runs out, the defenders win], [1.0], `SP_PTB_ROUND_SECONDS`),
   (`bomb_seconds`, `int`, `40`, [the planted bomb's fuse], [1.0], `SP_PTB_BOMB_SECONDS`),
   (`plant_seconds`, `number`, `3.2`, [USE held, still, inside a site], [1.0], `SP_PTB_PLANT_SECONDS`),
-  (`defuse_seconds`, `int`, `10`, [USE held by the bomb], [1.0], `SP_PTB_DEFUSE_SECONDS`),
-  (`rounds_to_win`, `int`, `8`, [rounds that win the match (1..30)], [1.0], `SP_PTB_ROUNDS_TO_WIN`),
-  (`halftime_round`, `-`, `7     # the sides swap after this round (0 never); (commented out in the shipped file)`, [The sides swap after this round (0: never); without it #raw("rounds_to_win - 1").], [1.0], `SP_PTB_HALFTIME_ROUND`),
+  (`defuse_seconds`, `int`, `10`, [USE held by the bomb (CS:GO: 10 s, 5 s with a kit: we have no kits)], [1.0], `SP_PTB_DEFUSE_SECONDS`),
+  (`rounds_to_win`, `int`, `16`, [rounds that win the match (1..30); 15-15 after round 30 is a draw], [1.0], `SP_PTB_ROUNDS_TO_WIN`),
+  (`halftime_round`, `-`, `15    # the sides swap after this round (0 never); (commented out in the shipped file)`, [The sides swap after this round (0: never); without it #raw("rounds_to_win - 1").], [1.0], `SP_PTB_HALFTIME_ROUND`),
 ))
 
 === `[conduct]`
