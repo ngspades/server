@@ -22,7 +22,7 @@ With `[master] enabled`, the server announces itself to our master server every 
 - `url` empty: the server is not listed and no browser can find it.
 - `SP_MASTER=0` keeps a run off the list; use it for every test server (tests, benchmarks and the install script's test start do).
 - `SP_MASTER_URL` replaces the address and turns the list on; `SP_MASTER_KEY` points at another key.
-- The 0.75 profile also announces to the public 0.75 master (`[master075]`, default `67.205.183.163:32886`, 32 players at most). A server in both lists is shown once, as ours.
+- The 0.75 profile also announces to the public 0.75 masters (`[master075]`; the shipped config lists `67.205.183.163:32886`, Build and Shoot, and `66.135.15.57:32886`, mastercgi; the code's default is the first). The announce carries the server's real player limit (32 at most) and the name, mode and map cut to 31, 7 and 20 bytes, because mastercgi drops an announce with longer ones. A server in both lists is shown once, as ours.
 - `[server] master` is a leftover switch: on a 1.0 server it only logs `Not announcing on the 0.75 master list`.
 
 === Connect tokens
