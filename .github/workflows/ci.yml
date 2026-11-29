@@ -45,7 +45,7 @@ jobs:
           path: |
             server/build/_deps
             server/build-asan/_deps
-          key: deps-${{ runner.os }}-${{ hashFiles('server/cmake/*.cmake', 'server/CMakeLists.txt') }}
+          key: deps-${{ runner.os }}-${{ hashFiles('server/cmake/*.cmake', 'server/CMakeLists.txt', 'common/ngnet/cmake/*.cmake') }}
 
       - name: Build (Release, -Werror)
         run: make server

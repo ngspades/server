@@ -58,8 +58,8 @@ typedef struct server
     uint8_t               aim_assist;      // [server] aim_assist: 0 forbids the clients' gamepad aim assist
     uint16_t              fog_distance;    // [server] fog_distance: the fog's end in blocks (32..256), enemies cut past it
     uint8_t               listen_mode;     // 1 when started with --listen/--server (the local player owns the server)
-    uint8_t               listen_private;  // --listen without --public: off the public server list (Master.c)
-    char                  join_code[12];   // --join-code: this match's handy join code (Master.c), "" none
+    uint8_t               listen_private;  // --listen without --public: off the public server list (Net/Online.c)
+    char                  join_code[12];   // --join-code: this match's handy join code (Net/Online.c), "" none
     uint8_t               features_on;     // the features the mode turned on for this map (the zombie mode's classes are the host's choice)
     uint8_t               first_infected_flag; // --first-infected: 0 not given, 255 automatic, else that many patient zeros
     uint8_t               classes_flag;    // the host's choice on the command line (--classes 0|1): 0 the mode's own rule, 1 on, 2 off

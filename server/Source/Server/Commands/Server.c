@@ -35,13 +35,13 @@ static void _profile_absolute(char* out, size_t size, const char* path)
 }
 
 /* The facts are read again from the config the way their owners read them
-   (Net/WebRtc.c's [webrtc] port, Net/Master.c's [master] enabled and url,
+   (Net/Online.c's [webrtc] port, [master] enabled and url,
    Legacy/Master075.c's [master075]), environment overrides included, so the
    banner and /profile say what the server does, not what a default says. */
 int profile_report_lines(uint16_t port, int max_players, char lines[][PROFILE_REPORT_LINE], int max)
 {
     long webrtc_port   = (long) port + 1;
-    int  webrtc_on     = 0; /* Net/WebRtc.c's rule: [webrtc] enabled, or a join code */
+    int  webrtc_on     = 0; /* Net/Online.c's rule: [webrtc] enabled, or a join code */
     int  our_master    = 1;
     int  our_url       = 1;
     int  public_master = 1;

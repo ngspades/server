@@ -6,9 +6,10 @@
 #
 # The same game code, protocol 1.0 only; what opens a socket or calls out is
 # left out of this build (Source/Server/CMakeLists.txt): ENet's host
-# (Net/EnetConn.c), the UDP queries (Ping.c), libdatachannel (Net/WebRtc.c,
-# Net/RtcPeer.cpp), the master (Net/Master.c, which needs OpenSSL and
-# libcurl) and the console (Console.c, readline).
+# (Net/EnetConn.c), the UDP queries (Ping.c), ngnet's WebRTC and master
+# client (libdatachannel, OpenSSL and libcurl: ngnet is built with
+# NGNET_WEBRTC and NGNET_MASTER off, Net/Online.c is not built) and the
+# console (Console.c, readline).
 # Net/WebHostStubs.c answers their calls the way a server with them turned
 # off does. No Lua (no plugins) and no libcurl: MapDownload.c and
 # PluginNet.c already build without them (ENABLE_CURL).

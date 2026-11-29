@@ -236,7 +236,7 @@ typedef struct player
     uint8_t                  mount_seat;
     uint8_t                  mount_vehicle; /* 1: a helicopter, 0: an MG */    uint8_t                  p10_map_quality; // ngmap quality (0 = vxl) from InitiateConnection
     uint32_t                 p10_map_crc32;   // CRC32 of the MapData stream: the client's cache key (Session.c)
-    uint8_t                  p10_nonce[128];  // our Greeting's nonce: a connect token names it (Net/Master.c)
+    uint8_t                  p10_nonce[128];  // our Greeting's nonce: a connect token names it (Net/Online.c)
     /* the map transfer's progress, for its one map_sent line (Session.c) */
     size_t                   p10_map_sent_bytes; // payload bytes handed to the transport
     uint32_t                 p10_map_sent_ticks; // ticks that sent at least one fragment

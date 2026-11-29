@@ -162,7 +162,7 @@ stun = "stun:stun.l.google.com:19302"
 # Our own server list: the browser's list and the WebRTC signalling go
 # through it, so the 0.75 server is listed there too (with the profile's
 # protocol, "0.75"). The key is this profile's own: no key_file here, so
-# Net/Master.c makes it in the data folder (data-075/master.key); a
+# ngnet (Net/Online.c) makes it in the data folder (data-075/master.key); a
 # key_file would be read relative to the root, which both profiles share.
 # Tests set SP_MASTER=0 (which keeps the public 0.75 masters off too). Also
 # SP_MASTER_URL (turns it on) and SP_MASTER_KEY.

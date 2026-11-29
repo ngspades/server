@@ -116,7 +116,7 @@ size_t worker_peer_count(void)
 {
     size_t n = 0;
     for (worker_peer_t* p = worker_peers; p != NULL; p = p->next) {
-        n += p->connected && !p->dead && p->conn.player_id != CONN_NO_PLAYER;
+        n += p->connected && !p->dead && conn_player(&p->conn) != CONN_NO_PLAYER;
     }
     return n;
 }
@@ -152,7 +152,7 @@ static void _open(int id)
     p->created        = get_real_nanos();
     p->conn.transport = &worker_transport;
     p->conn.handle    = p;
-    p->conn.player_id = CONN_NO_PLAYER;
+    conn_set_player(&p->conn, CONN_NO_PLAYER);
     /* the page's own client, on this machine: a local address, as the
        desktop's listen server sees its player on 127.0.0.1 (no connect
        token, the connection guard's local rules) */
@@ -174,11 +174,11 @@ static void _gone(server_t* server, worker_peer_t* p, int tell, const char* why)
     sd_srv_close(p->id);
     p->dead = 1;
     evt_log(NULL, "worker", "action=closed peer=%d player=%d why=%s", p->id,
-            p->conn.player_id == CONN_NO_PLAYER ? -1 : (int) p->conn.player_id, why);
-    if (tell && p->conn.player_id != CONN_NO_PLAYER) {
+            conn_player(&p->conn) == CONN_NO_PLAYER ? -1 : (int) conn_player(&p->conn), why);
+    if (tell && conn_player(&p->conn) != CONN_NO_PLAYER) {
         server_conn_closed(server, &p->conn);
     }
-    p->conn.player_id = CONN_NO_PLAYER;
+    conn_set_player(&p->conn, CONN_NO_PLAYER);
 }
 
 static void _on_text(server_t* server, worker_peer_t* p, const char* text)
@@ -199,7 +199,7 @@ static void _on_text(server_t* server, worker_peer_t* p, const char* text)
     server_conn_connect(server, &p->conn, (uint32_t) data);
     /* after: the player it became, -1 when it was refused */
     evt_log(NULL, "worker", "action=connected peer=%d player=%d data=%lu", p->id,
-            p->conn.player_id == CONN_NO_PLAYER ? -1 : (int) p->conn.player_id, data);
+            conn_player(&p->conn) == CONN_NO_PLAYER ? -1 : (int) conn_player(&p->conn), data);
 }
 
 void worker_poll(server_t* server)
@@ -232,7 +232,7 @@ void worker_poll(server_t* server)
                 if (p == NULL || p->closing) {
                     break;
                 }
-                if (p->conn.player_id != CONN_NO_PLAYER) {
+                if (conn_player(&p->conn) != CONN_NO_PLAYER) {
                     server_conn_receive(server, &p->conn, data, (size_t) len);
                 } else if (!p->connected && !p->warned_early) {
                     /* a game packet before "connect": the client broke the

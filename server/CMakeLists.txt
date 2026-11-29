@@ -83,9 +83,10 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/../common/ngmap/ngmap.cmake)
 # puts common/ on the Server library's include path; this keeps the top-level
 # target (Main.c) on the same one, as <maphash/maphash.h> asks
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/../common")
-# netlib: the connection layer's public headers (ngnet/conn.h)
-include(${CMAKE_CURRENT_SOURCE_DIR}/../netlib/netlib.cmake)
-include_directories("${NGNET_INCLUDE_DIR}")
+# ngnet (common/ngnet, a submodule): the browsers' WebRTC transport, the
+# client of the master server and the connection type (ngnet/conn.h); see
+# common/ngnet/README.md. Its public headers go on every target's path
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/../common/ngnet/include")
 
 # the game name, shared with the client (common/game.cmake)
 include(${CMAKE_CURRENT_SOURCE_DIR}/../common/game.cmake)
@@ -95,15 +96,30 @@ find_package(Threads REQUIRED)
 
 # the browser's server (cmake/web.cmake, included above): none of the
 # network libraries below
-if(NOT SERVER_WEB_HOST)
-
-# WebRTC for the browsers (docs/web.md phase 2): libdatachannel, fetched and
-# built here, always. Every server takes browser players, so there is no
-# build without it: a failure here is a build error. Before the unity build
-# and LTO below, which would apply to its C++ too. Offline builds (Flatpak)
-# point FETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL at a checkout with submodules.
-include(cmake/libdatachannel.cmake)
-endif() # NOT SERVER_WEB_HOST
+# ngnet's own build (add_subdirectory, a static library): the server's
+# half of it only (no ENet shim, no client, no tests). WebRTC (libdatachannel,
+# fetched and built by ngnet's cmake/libdatachannel.cmake, pinned there) and
+# the master client (libcurl, OpenSSL) are always on: every server takes
+# browser players and lists itself, so there is no build without them and a
+# failure here is a build error. Before the unity build and LTO below, which
+# would apply to libdatachannel's C++ too. Offline builds (Flatpak) point
+# FETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL at a checkout with submodules.
+# The browser's server (SP_WEB_HOST) only needs ngnet's connection helpers
+# (conn_key_of...): no WebRTC, no master, no network.
+set(NGNET_SHIM OFF)
+set(NGNET_CLIENT OFF)
+set(NGNET_TESTS OFF)
+if(SERVER_WEB_HOST)
+    set(NGNET_WEBRTC OFF)
+    set(NGNET_MASTER OFF)
+else()
+    set(NGNET_WEBRTC ON)
+    set(NGNET_MASTER ON)
+endif()
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../common/ngnet/CMakeLists.txt")
+    message(FATAL_ERROR "common/ngnet is empty: git submodule update --init --recursive")
+endif()
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common/ngnet ${CMAKE_BINARY_DIR}/ngnet)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 # not on the Switch: its libraries are renamed object by object before they
@@ -147,9 +163,9 @@ else()
     message(STATUS "Lua 5.4 not found: no game modes in Lua")
 endif()
 
-# libcurl: the master server's calls (Net/Master.c, required: every server
-# lists itself and answers browsers) and the plugins' game.http, both on
-# PluginNet.c's threads
+# libcurl: the master server's calls (ngnet, required: every server lists
+# itself and answers browsers) and the plugins' game.http (PluginNet.c's
+# threads)
 if(SERVER_WEB_HOST)
     # the worker calls out to nothing: no master, no map downloads
     set(CURL_LIBRARIES "")
@@ -163,8 +179,9 @@ include_directories(${CURL_INCLUDE_DIRS})
 
 set(SERVER_JSONC_LIBS json-c)
 set(SERVER_READLINE_LIBS readline)
-set(SERVER_NET_LIBS datachannel OpenSSL::Crypto)
 endif()
+# ngnet brings libdatachannel, OpenSSL and libcurl
+set(SERVER_NET_LIBS ngnet::ngnet)
 # a static library does not bring its own dependencies: pkg-config's static
 # lists name them (libcurl's TLS, compression and IDN libraries, readline's
 # ncurses). macOS keeps the system's libcurl and libedit

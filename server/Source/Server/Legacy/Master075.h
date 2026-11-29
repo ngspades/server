@@ -6,7 +6,7 @@
 /*
  * The announce to the public 0.75 masters (docs/plan-075-server.md 8.6),
  * the classic ENet master (`[master075] address`, enabled), only in the
- * 0.75 profile. Our own master (Net/Master.c) is announced to as well, by
+ * 0.75 profile. Our own master (Net/Online.c, ngnet) is announced to as well, by
  * its own code, with the profile's protocol.
  */
 

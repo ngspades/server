@@ -4,7 +4,7 @@
 #include <Server/Flood.h>
 #include <Server/Proto10/NetStats.h>
 #include <Server/EventLog.h>
-#include <Server/Net/Master.h>
+#include <Server/Net/Online.h>
 #include <Server/Proto10/Bridge.h>
 #include <Server/Proto10/GameMode.h>
 #include <Server/Proto10/Jetpack.h>
@@ -1116,7 +1116,7 @@ void proto10_on_packet(server_t* server, player_t* player, const uint8_t* data, 
                 _disconnect(player, P10_DISCONNECT_MALFORMED_PACKET, "malformed ClientCertificate");
                 return;
             }
-            /* the only certificate is the master's connect token (Net/Master.c);
+            /* the only certificate is the master's connect token (Net/Online.c);
                anything else is not validated yet (D12) */
             evt_log(player, "proto10", "certificate valid=%hhu", cert.is_valid);
             const char* need = master_token_needed(player->conn);
