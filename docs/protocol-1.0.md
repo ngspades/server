@@ -247,8 +247,9 @@ handshake treats it as "not a 1.0 server" and falls back to 0.75.
 The browser cannot send UDP, so it reaches our server over WebRTC
 DataChannels (docs/web.md phases 2 and 3). The packets are the same; only
 what carries them changes. **Implemented** in the server
-(`server/Source/Server/Net/WebRtc.c`, `Net/RtcPeer.cpp`, libdatachannel)
-and its test client (`tools/rtcprobe`); the web client implements the same.
+(the [ngnet](https://github.com/ngspades/ngnet) library, `common/ngnet`,
+libdatachannel inside; the game's side is `server/Source/Server/Net/Online.c`)
+and its test client (the client repository's `tools/rtcprobe`); the web client implements the same.
 Only protocol 1.0 goes over WebRTC. **Any server that wants browser players
 turns it on** (`[webrtc] enabled = true`, `SP_WEBRTC_ENABLED`, default
 false): a match hosted from the game with a join code turns it on by
@@ -304,8 +305,10 @@ mux): `[webrtc] port`, by default the game's port + 1 (`SP_WEBRTC_PORT`),
 and `[webrtc] stun` (`SP_WEBRTC_STUN`, `""` none) to learn its public
 address behind a NAT. A peer is a `conn_t` like an ENet peer
 (`Net/Conn.h`): the game sends through `conn_send` and never knows which
-transport it uses. Logged as `EVT webrtc action=offer|answer|channel|
-connected|closing|closed why=`.
+transport it uses. Logged (ngnet's events, through
+`ngnet_set_event`) as `EVT webrtc action=offer|answer|channel|connected|closing|closed`.
+`connected` and `closed` no longer carry the player's id: the library does
+not know players (`conn_t.owner` holds it in the game).
 
 ---
 

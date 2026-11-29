@@ -108,7 +108,7 @@ The profile decides:
 | The game modes | the full catalog | the classic CTF and Babel |
 | The config file | `Resources/config.toml` | `Resources/config-075.toml` |
 | The data folder | the default one | the default one plus `-075` |
-| The masters | our master (`Net/Master.c`) | the public 0.75 masters **and** ours (the browser's list and the signalling) |
+| The masters | our master (`Net/Online.c`, on ngnet) | the public 0.75 masters **and** ours (the browser's list and the signalling) |
 | The player cap | 64 | 32 (the 0.75 limit) |
 
 It lives in the server struct (`server/Source/Server/Structs/ServerStruct.h`)
@@ -681,7 +681,7 @@ servers.
   `enabled = true`), not hardcoded.
 - The announce reports the classic limits: `max_players` 32, the map name, the
   mode name, the server name.
-- **The 0.75 profile announces to our master too** (`Net/Master.c`), because
+- **The 0.75 profile announces to our master too** (`Net/Online.c`), because
   the browser's list is our master's (the web build asks no other list) and
   because the WebRTC signalling goes through it. The announce carries the
   profile's protocol (`"0.75"`), so the master's row says `game_version:
@@ -823,7 +823,7 @@ repository, a Go program). Reading it settles what has to change there:
 
 On our side, two changes:
 
-- **`Server/Net/Master.c`**: the announce carries the profile's protocol.
+- **`Server/Net/Online.c`** (was `Net/Master.c`, now ngnet's announce): the announce carries the profile's protocol.
 - **the client's `hud.c`**: the row's `ours` flag (which decides the HELLOINFO
   request, `hud.c`: "HELLOINFO is ours alone, a 0.75/0.76 server is not sent
   it") must come from the row's `game_version`, not from the list the row
@@ -839,7 +839,7 @@ up **once** in the list, and that the browser joins it over WebRTC.
 
 ### 10.3 STUN and TURN
 
-`[webrtc] stun` currently takes a single STUN URL and `Net/RtcPeer.cpp` puts
+`[webrtc] stun` currently takes a single STUN URL and ngnet's `rtcpeer.cpp` (formerly `Net/RtcPeer.cpp`) puts
 one entry in libdatachannel's `iceServers`. For a public server, players
 behind symmetric NAT (many mobile operators) will not connect with STUN alone.
 

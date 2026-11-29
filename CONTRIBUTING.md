@@ -40,6 +40,14 @@ checks in CI (`.github/workflows/ci.yml`).
 - **`common/` is the protocol's reference.** The client builds the same
   files: a change to the wire changes `common/proto10/`, its tests and
   `docs/protocol-1.0.md` together.
+- **The internet side is ngnet's.** WebRTC for browsers, the signed announce
+  to the master server, the offers' signalling and join codes live in the
+  [ngnet](https://github.com/ngspades/ngnet) library (`common/ngnet`, a
+  submodule). The game's side is `server/Source/Server/Net/Online.c`: the
+  `config.toml` / `SP_*` settings it turns into `ngnet_set` calls, who may
+  join (bans, a full server), what the list shows and the connect tokens'
+  policy. A fix to the transport or the master client is a pull request to
+  ngnet, then the submodule moves to it.
 
 ## Bots are players
 
