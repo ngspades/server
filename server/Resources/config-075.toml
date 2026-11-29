@@ -174,10 +174,12 @@ country = ""
 # The public 0.75 master (docs/plan-075-server.md 8.6), the one the vanilla
 # clients' lists read (services.buildandshoot.com): the classic ENet
 # announce, 32 players at most. A server in both lists is listed once, as
-# ours. SP_MASTER=0 turns it off.
+# ours. SP_MASTER=0 turns it off. Up to 4 addresses; 66.135.15.57 is
+# mastercgi (LSD's default list). Name, mode and map are cut to 31, 7 and
+# 20 bytes, the most mastercgi keeps.
 [master075]
 enabled = true
-address = "67.205.183.163:32886"
+address = ["67.205.183.163:32886", "66.135.15.57:32886"]
 
 # The 0.75 protocol extensions the server offers (plan 7.4, the aosprotocol
 # specification, github.com/zerospades/aosprotocol), each only to the
