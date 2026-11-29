@@ -16,7 +16,7 @@ FROM alpine:3.22 AS builder
 WORKDIR /src
 COPY . /src
 # a checkout without its submodules fails here, with the files it misses
-RUN test -f common/enet/include/enet6/enet.h && test -f common/vxl/libvxl.h
+RUN test -f common/enet/include/enet6/enet.h && test -f common/vxl/libvxl.h && test -f common/ngnet/CMakeLists.txt
 RUN sh tools/build_server_static.sh /build \
     && cd server \
     && /build/ngspades-server --check-config \

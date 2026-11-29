@@ -42,8 +42,7 @@
 #include <Server/NetGuard.h>
 #include <Server/Net/Conn.h>
 #include <Server/Net/EnetConn.h>
-#include <Server/Net/WebRtc.h>
-#include <Server/Net/Master.h>
+#include <Server/Net/Online.h>
 #include <Server/SpawnProtect.h>
 #include <Server/GameplayPhysics.h>
 #include <Server/MapMeta/MapMeta.h>
@@ -517,7 +516,7 @@ static void* _world_update(void)
    ENet peer the same client replaced by connecting again (Net/EnetConn.c) */
 void server_conn_closed(server_t* server, conn_t* conn)
 {
-    uint8_t player_id = conn->player_id;
+    uint8_t player_id = conn_player(conn);
     if (player_id != CONN_NO_PLAYER) {
         player_t* player;
         HASH_FIND(hh, server->players, &player_id, sizeof(player_id), player);
@@ -558,7 +557,7 @@ int server_conn_in_use(server_t* server, const conn_t* conn)
 void server_conn_connect(server_t* server, conn_t* conn, uint32_t connect_data)
 {
     if (!netguard_allow(server, conn)) {
-        conn->player_id = CONN_NO_PLAYER;
+        conn_set_player(conn, CONN_NO_PLAYER);
         conn_disconnect(conn, 0, CONN_CLOSE_NOW);
         return;
     }
@@ -567,7 +566,7 @@ void server_conn_connect(server_t* server, conn_t* conn, uint32_t connect_data)
 
 void server_conn_receive(server_t* server, conn_t* conn, const uint8_t* data, size_t len)
 {
-    uint8_t   player_id = conn->player_id;
+    uint8_t   player_id = conn_player(conn);
     player_t* player;
     HASH_FIND(hh, server->players, &player_id, sizeof(player_id), player);
     if (player == NULL) {
@@ -594,7 +593,8 @@ static void _server_update(server_t* server)
     worker_poll(server);
 #else
     conn_enet_poll(server);
-    webrtc_poll(server);
+    /* the browsers' events, the master's answers and the announce */
+    online_tick(server);
 #endif
 }
 
@@ -739,7 +739,6 @@ static uint64_t _tick(void)
     for_players(&server);
     hostcmd_process_queue(&server);
     rcon_tick(&server);
-    master_tick(&server);
     if (profile_is_075()) {
         master075_tick(&server); /* the public 0.75 masters */
     }
@@ -889,8 +888,7 @@ static void _server_shutdown(void)
     if (profile_is_075()) {
         master075_stop(&server);
     }
-    master_stop();
-    webrtc_stop();
+    online_stop();
     rcon_stop();
     plugins_shutdown(&server);
     free_all_commands(&server);
@@ -1000,8 +998,7 @@ void server_start(server_args args, int startup_bots)
     sentry_init(&server);
     bots_init(&server);
     rcon_start(&server);
-    webrtc_start(&server);
-    master_start(&server);
+    online_start(&server);
     if (profile_is_075()) {
         master075_start(&server); /* the public 0.75 masters */
     }

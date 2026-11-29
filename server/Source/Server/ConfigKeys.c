@@ -232,13 +232,13 @@ static const ck_key_t ck_bots_keys[] = {
     {"heli_enabled", CK_10}, {"heli_chance", CK_10},       CK_END,
 };
 
-/* Net/WebRtc.c (turn and turns: the TURN servers, plan section 10.3) */
+/* Net/Online.c (turn and turns: the TURN servers, plan section 10.3) */
 static const ck_key_t ck_webrtc_keys[] = {
     {"enabled", CK_ALL}, {"port", CK_ALL}, {"stun", CK_ALL}, {"turn", CK_ALL}, {"turns", CK_ALL},
     {"turn_username", CK_ALL}, {"turn_credential", CK_ALL}, CK_END,
 };
 
-/* Net/Master.c */
+/* Net/Online.c */
 static const ck_key_t ck_master_keys[] = {
     {"enabled", CK_ALL}, {"url", CK_ALL}, {"country", CK_ALL}, {"key_file", CK_ALL}, {"connect_tokens", CK_10}, CK_END,
 };

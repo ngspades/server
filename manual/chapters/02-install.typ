@@ -100,7 +100,7 @@ make server          # server/build/ngspades-server
 make test            # the protocol's tests, the 0.75 extensions' tests, both configs
 ```
 
-Libraries (the first configure also downloads and builds libdatachannel for WebRTC, a couple of minutes):
+Libraries (the first configure also downloads and builds libdatachannel for WebRTC, through the ngnet submodule, a couple of minutes):
 
 #wide-table(
   (auto, 1fr, 1fr),

@@ -11,8 +11,8 @@
  * 3.4: text is control ("connect <n>" first, "disconnect <reason>"), a
  * binary message is one 1.0 packet. The worker's JavaScript
  * (server/web/pre.js) only queues what arrives; worker_poll hands it to the
- * game on the tick through server_conn_*, as Net/WebRtc.c does with
- * libdatachannel's events. Nothing else in the server knows the difference.
+ * game on the tick through server_conn_*, as Net/Online.c does with
+ * ngnet's WebRTC events. Nothing else in the server knows the difference.
  */
 
 #include <Server/Net/Conn.h>

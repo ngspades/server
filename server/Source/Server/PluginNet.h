@@ -5,7 +5,7 @@
 
 /*
  * The server's HTTP client, for the plugins (Plugins.c) and the master
- * server (Net/Master.c): requests made on threads of their own, never on
+ * server (once the master's calls, now ngnet's own): requests made on threads of their own, never on
  * the tick (an answer takes from tens of milliseconds to seconds, and the
  * server ticks 60 times a second). Nothing here knows Lua or the master.
  *

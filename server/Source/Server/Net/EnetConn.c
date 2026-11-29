@@ -116,7 +116,7 @@ ENetHost* conn_enet_start(struct server* server, uint16_t port, size_t peers, si
     for (size_t i = 0; i < enet_conn_host->peerCount; i++) {
         enet_conns[i].transport = &enet_transport;
         enet_conns[i].handle    = &enet_conn_host->peers[i];
-        enet_conns[i].player_id = CONN_NO_PLAYER;
+        conn_set_player(&enet_conns[i], CONN_NO_PLAYER);
         enet_conns[i].family    = 4;
     }
     if (enet_host_compress_with_range_coder(enet_conn_host) != 0) {
@@ -159,9 +159,9 @@ static void _drop_stale_peer(struct server* server, ENetPeer* fresh)
             continue;
         }
         LOG_INFO("Dropped the stale connection of player #%u: its client connected again",
-                 (unsigned) enet_conns[i].player_id);
+                 (unsigned) conn_player(&enet_conns[i]));
         server_conn_closed(server, &enet_conns[i]);
-        enet_conns[i].player_id = CONN_NO_PLAYER;
+        conn_set_player(&enet_conns[i], CONN_NO_PLAYER);
         enet_peer_reset(old);
     }
 }
@@ -221,7 +221,7 @@ void conn_enet_poll(struct server* server)
                    lose its player. A goodbye still shortens it (_enet_disconnect) */
                 enet_peer_timeout(event.peer, 0, 15000, 40000);
                 conn_t* conn    = conn_enet_of(event.peer);
-                conn->player_id = CONN_NO_PLAYER;
+                conn_set_player(conn, CONN_NO_PLAYER);
                 ENetAddress from = event.peer->address;
                 netaddr_unmap(&from);
                 conn->family = (uint8_t) netaddr_family(&from);

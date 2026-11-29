@@ -145,9 +145,7 @@ set(SERVER_HEADERS
     NetGuard.h
     Net/Conn.h
     Net/EnetConn.h
-    Net/WebRtc.h
-    Net/Master.h
-    Net/RtcPeer.h
+    Net/Online.h
     ConfigCheck.h
     ConfigKeys.h
     Profile.h
@@ -246,9 +244,7 @@ set(SERVER_SOURCES
     Gamemodes/LuaMode.c
     Net/Conn.c
     Net/EnetConn.c
-    Net/WebRtc.c
-    Net/RtcPeer.cpp
-    Net/Master.c
+    Net/Online.c
     Plugins.c
     PluginNet.c
     Ping.c
@@ -266,9 +262,7 @@ set(SERVER_SOURCES
 if(SERVER_WEB_HOST)
     list(REMOVE_ITEM SERVER_SOURCES
         Net/EnetConn.c
-        Net/WebRtc.c
-        Net/RtcPeer.cpp
-        Net/Master.c
+        Net/Online.c
         Ping.c
         Console.c
     )
@@ -284,8 +278,6 @@ target_sources(Server
 )
 
 target_link_libraries(Server PRIVATE SpadesXCommon Util ngmap ${SERVER_NET_LIBS})
-# Net/RtcPeer.cpp: libdatachannel's C++ API is C++17
-target_compile_features(Server PRIVATE cxx_std_17)
 
 # its own unit: added to a unity batch it moved Plugins.c in with MapMeta.c,
 # whose static names clash
@@ -302,6 +294,8 @@ set_source_files_properties(${LEGACY_SOURCES} PROPERTIES SKIP_UNITY_BUILD_INCLUS
 # the glob only set the property: a new Legacy/*.c is built through this
 # (Ext075.c and Master075.c are listed above too; CMake keeps one of each)
 target_sources(Server PRIVATE ${LEGACY_SOURCES})
+# the game's side of ngnet: its static helpers (_on_*) in a unit of their own
+set_source_files_properties(Net/Online.c PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # its own unit: its static helpers (_exists, _move...) are common names
 set_source_files_properties(MapDownload.c PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 # the map script reader's five files share names through Internal.h and keep

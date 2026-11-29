@@ -919,7 +919,7 @@ void on_new_player_connection(server_t* server, conn_t* conn, uint32_t connect_d
     /* 0xFF until a player id is given: a refused connection's disconnect
        must not reach a player. The mark was max_players - 1, a real id (31,
        now 63), and a NULL peer data read as player 0 */
-    conn->player_id = CONN_NO_PLAYER;
+    conn_set_player(conn, CONN_NO_PLAYER);
     uint8_t player_id;
     uint8_t protocol;
     /* this server speaks protocol 1.0 only (CONTRIBUTING.md, "Protocols"): our client
@@ -974,7 +974,7 @@ void on_new_player_connection(server_t* server, conn_t* conn, uint32_t connect_d
     init_player(server, player, 0, 0, empty, forward, strafe, height);
     player->id        = player_id;
     player->conn      = conn;
-    conn->player_id   = player_id;
+    conn_set_player(conn, player_id);
     player->hp        = 100;
     player->ip.ip[0]  = conn->ip4[0];
     player->ip.ip[1]  = conn->ip4[1];

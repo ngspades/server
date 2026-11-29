@@ -119,8 +119,10 @@ make server          # server/build/ngspades-server
 make test            # the protocol's tests, the 0.75 extensions' tests, the configs
 ```
 
-The first configure downloads and builds libdatachannel (WebRTC); later
-builds reuse it.
+The WebRTC and master-server code is the [ngnet](https://github.com/ngspades/ngnet)
+library (the `common/ngnet` submodule, hence `--recursive`). The first
+configure downloads and builds its libdatachannel (WebRTC); later builds
+reuse it.
 
 `make server-static` builds the release binary for Linux (one static musl
 executable, in Docker), the way the releases are made.
@@ -175,6 +177,7 @@ server/Resources/     config.toml, config-075.toml (maps: five example maps, the
 server/tools/         test programs (the 0.75 extensions, the bots' plugin API)
 common/proto10/       protocol 1.0's codec and its tests (fuzzed)
 common/ngmap/         ngmap, the compressed map format protocol 1.0 sends
+common/ngnet/         ngnet (submodule): the browsers' WebRTC transport and the master server client
 common/...            rules shared with the client: classes, modes, physics, sky...
 tools/                build, packaging, install, benchmarks, protocol probes
 docs/                 the documents above
@@ -196,5 +199,5 @@ first design and the ngmap codec), [ZeroSpades](https://github.com/zerospades/ze
 and the [aosprotocol](https://github.com/zerospades/aosprotocol) specification
 (the 0.75 extensions), [enet6](https://github.com/SirLynix/enet6) (SirLynix's fork of
 [ENet](https://github.com/lsalzman/enet), wire-compatible with ENet 1.3), [libvxl](https://github.com/xtreme8000/libvxl),
-[tomlc99](https://github.com/cktan/tomlc99), json-c and libdatachannel.
+[tomlc99](https://github.com/cktan/tomlc99), json-c, [ngnet](https://github.com/ngspades/ngnet) and libdatachannel.
 The maps belong to their authors, credited in each map's files.

@@ -6,18 +6,33 @@
 /*
  * A client's connection, whatever carries it (docs/web.md phase 1): ENet for
  * the native clients (Net/EnetConn.c), WebRTC DataChannels for the browser
- * (Net/WebRtc.cpp). The game only ever sends through conn_send and hangs up
- * through conn_disconnect, so a transport is one more set of these functions.
- * A player's conn is NULL for a bot, as its ENet peer was.
+ * (ngnet, driven by Net/Online.c). conn_t is ngnet's (ngnet/conn.h): the game
+ * only ever sends through conn_send and hangs up through conn_disconnect, so
+ * a transport is one more set of these functions. A player's conn is NULL for
+ * a bot, as its ENet peer was.
  *
- * Every transport runs its events on the tick (conn_*_poll): a connect, a
- * packet and a close reach the game only through server_conn_* below.
+ * Every transport runs its events on the tick (conn_enet_poll, ngnet_service):
+ * a connect, a packet and a close reach the game only through server_conn_*
+ * below. conn_t.owner (ngnet's, the program's own) holds the player's id.
  */
 
 #include <stddef.h>
 #include <stdint.h>
 
 #include <ngnet/conn.h>
+
+/* the player a connection belongs to: its id, CONN_NO_PLAYER until it owns
+   one (a refused connection's disconnect must not reach a player: the mark
+   was max_players - 1, a real id, and a NULL peer data read as player 0) */
+#define CONN_NO_PLAYER 0xFF
+static inline uint8_t conn_player(const conn_t* conn)
+{
+    return conn->owner == NULL ? (uint8_t) CONN_NO_PLAYER : (uint8_t) ((uintptr_t) conn->owner - 1);
+}
+static inline void conn_set_player(conn_t* conn, uint8_t id)
+{
+    conn->owner = id == CONN_NO_PLAYER ? NULL : (void*) ((uintptr_t) id + 1);
+}
 
 /* conn_send for the 1.0 senders: reliable on channel 0, counted by the
    network statistics. 0 when it was queued */
@@ -33,15 +48,10 @@ void server_conn_closed(struct server* server, conn_t* conn);
 int server_conn_in_use(struct server* server, const conn_t* conn);
 
 /* the open connections of every transport whose key is key, except one
-   (the connection guard, Server/NetGuard.c) */
+   (the connection guard, Server/NetGuard.c). conn_key_of and
+   conn_ipv6_prefix (what a ban of an IPv6 player holds: one home has a
+   whole /64) are ngnet's, in ngnet/conn.h */
 int conn_count_from(uint32_t key, const conn_t* except);
-/* key of an address (conn_t.key): IPv4's 32 bits, a hash of an IPv6 /64 */
-uint32_t conn_key_of(const char* address);
-/* an IPv6 address (no brackets, no port) to the /64 it is in,
-   "2001:db8:1:2::/64": what a ban of an IPv6 player holds, since one home
-   has a whole /64. 0 for anything else (IPv4, a mapped IPv4, not an
-   address) */
-int conn_ipv6_prefix(const char* address, char* out, size_t size);
 /* the player's /64 into out when it plays over IPv6, else NULL */
 struct player;
 const char* conn_player_prefix(const struct player* player, char* out, size_t size);

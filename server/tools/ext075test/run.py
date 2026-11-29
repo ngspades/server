@@ -24,7 +24,7 @@ cmd = [
     "-I", os.path.join(root, "common", "enet", "include"),
     "-I", os.path.join(root, "common", "enet-compat"),
     "-I", os.path.join(root, "common"),
-    "-I", os.path.join(root, "netlib", "include"),
+    "-I", os.path.join(root, "common", "ngnet", "include"),
     os.path.join(here, "ext075test.c"),
     os.path.join(server, "Source", "Server", "Legacy", "Ext075.c"),
     os.path.join(root, "common", "proto10", "text.c"),
