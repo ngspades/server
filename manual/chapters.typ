@@ -21,10 +21,4 @@
   (file: "18-map-memory", title: "Map memory", part: "Hosting notes"),
   (file: "19-bots-design", title: "Bots: design and behaviour", part: "Design notes"),
   (file: "20-plan-075-server", title: "The 0.75 profile: plan and notes", part: "Design notes"),
-  (file: "21-protocol-1-0", title: "Protocol 1.0: the server's reference", part: "Protocol and implementers"),
-  (file: "22-implementers", title: "Implementers' guides", part: "Protocol and implementers"),
-  (file: "23-implementers-client-1-0", title: "Writing a 1.0 client", part: "Protocol and implementers"),
-  (file: "24-implementers-server-1-0", title: "Writing a 1.0 server", part: "Protocol and implementers"),
-  (file: "25-implementers-client-0-75", title: "Writing a 0.75 client", part: "Protocol and implementers"),
-  (file: "26-implementers-server-0-75", title: "Writing a 0.75 server", part: "Protocol and implementers"),
 )
