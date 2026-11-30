@@ -21,6 +21,7 @@ struct Peer
 };
 
 std::mutex                                     g_mu;
+std::unique_ptr<rtc::IceUdpMuxListener>        g_listener;
 std::unordered_map<uint32_t, std::shared_ptr<Peer>> g_peers;
 std::deque<rtcw_event_t>                       g_events;
 rtc::Configuration                             g_config;
@@ -136,6 +137,13 @@ extern "C" int rtcw_init(uint16_t port, const rtcw_ice_t* ice, size_t n_ice, con
 
 extern "C" void rtcw_shutdown(void)
 {
+    if (g_listener != nullptr) {
+        try {
+            g_listener->stop();
+        } catch (...) {
+        }
+        g_listener.reset();
+    }
     std::unordered_map<uint32_t, std::shared_ptr<Peer>> peers;
     {
         std::lock_guard<std::mutex> lock(g_mu);
@@ -159,12 +167,10 @@ extern "C" void rtcw_shutdown(void)
     g_ready = false;
 }
 
-extern "C" uint32_t rtcw_peer_create(const char* offer_sdp, char* err, size_t err_size)
+/* a peer with every callback set, registered under a new id; the caller
+   gives it its descriptions. 0 when the connection could not be made */
+static uint32_t make_peer(const rtc::Configuration& config, std::shared_ptr<Peer>& out, char* err, size_t err_size)
 {
-    if (!g_ready) {
-        set_error(err, err_size, "webrtc not started");
-        return 0;
-    }
     uint32_t id;
     auto     peer = std::make_shared<Peer>();
     {
@@ -175,7 +181,7 @@ extern "C" uint32_t rtcw_peer_create(const char* offer_sdp, char* err, size_t er
         }
     }
     try {
-        peer->pc = std::make_shared<rtc::PeerConnection>(g_config);
+        peer->pc = std::make_shared<rtc::PeerConnection>(config);
         /* not trickled: the answer goes out once it holds every candidate */
         peer->pc->onGatheringStateChange([id](rtc::PeerConnection::GatheringState state) {
             if (state == rtc::PeerConnection::GatheringState::Complete) {
@@ -228,12 +234,126 @@ extern "C" uint32_t rtcw_peer_create(const char* offer_sdp, char* err, size_t er
             std::lock_guard<std::mutex> lock(g_mu);
             g_peers[id] = peer;
         }
+        out = peer;
+        return id;
+    } catch (const std::exception& e) {
+        set_error(err, err_size, e.what());
+        return 0;
+    }
+}
+
+static void forget(uint32_t id)
+{
+    std::lock_guard<std::mutex> lock(g_mu);
+    g_peers.erase(id);
+}
+
+extern "C" uint32_t rtcw_peer_create(const char* offer_sdp, char* err, size_t err_size)
+{
+    if (!g_ready) {
+        set_error(err, err_size, "webrtc not started");
+        return 0;
+    }
+    std::shared_ptr<Peer> peer;
+    uint32_t              id = make_peer(g_config, peer, err, err_size);
+    if (id == 0) {
+        return 0;
+    }
+    try {
         peer->pc->setRemoteDescription(rtc::Description(std::string(offer_sdp), rtc::Description::Type::Offer));
         return id;
     } catch (const std::exception& e) {
         set_error(err, err_size, e.what());
-        std::lock_guard<std::mutex> lock(g_mu);
-        g_peers.erase(id);
+        forget(id);
+        return 0;
+    }
+}
+
+extern "C" int rtcw_direct_listen(uint16_t port, char* err, size_t err_size)
+{
+    if (!g_ready) {
+        set_error(err, err_size, "webrtc not started");
+        return 0;
+    }
+    try {
+        g_listener = std::make_unique<rtc::IceUdpMuxListener>(port);
+        g_listener->OnUnhandledStunRequest([](rtc::IceUdpMuxRequest request) {
+            /* the browser's ufrag is ours too (it set both): the request's
+               local and remote ufrags are the same; anything else is no
+               WebRTC direct browser */
+            if (request.remoteUfrag.empty() || request.remoteUfrag.size() > 256 ||
+                request.localUfrag != request.remoteUfrag) {
+                return;
+            }
+            std::string line =
+                request.remoteUfrag + "\n" + request.remoteAddress + "\n" + std::to_string(request.remotePort);
+            push(RTCW_INCOMING, 0, 0, line.data(), line.size(), 1, nullptr);
+        });
+        return 1;
+    } catch (const std::exception& e) {
+        set_error(err, err_size, e.what());
+        return 0;
+    }
+}
+
+/* the offer the browser would have sent: its ufrag and password (the same
+   string), its address as the one candidate, DTLS client (setup:active), a
+   fingerprint nobody checks */
+static std::string synthetic_offer(const std::string& ufrag, const std::string& address, uint16_t port)
+{
+    bool        v6  = address.find(':') != std::string::npos;
+    std::string ip  = v6 ? "IP6" : "IP4";
+    std::string fp  = "sha-256 ";
+    for (int i = 0; i < 32; i++) {
+        fp += i ? ":00" : "00";
+    }
+    std::string sdp;
+    sdp += "v=0\r\n";
+    sdp += "o=- 0 0 IN " + ip + " " + address + "\r\n";
+    sdp += "s=-\r\n";
+    sdp += "t=0 0\r\n";
+    sdp += "a=group:BUNDLE 0\r\n";
+    sdp += "m=application " + std::to_string(port) + " UDP/DTLS/SCTP webrtc-datachannel\r\n";
+    sdp += "c=IN " + ip + " " + address + "\r\n";
+    sdp += "a=mid:0\r\n";
+    sdp += "a=ice-ufrag:" + ufrag + "\r\n";
+    sdp += "a=ice-pwd:" + ufrag + "\r\n";
+    sdp += "a=fingerprint:" + fp + "\r\n";
+    sdp += "a=setup:active\r\n";
+    sdp += "a=sctp-port:5000\r\n";
+    sdp += "a=max-message-size:262144\r\n";
+    sdp += "a=candidate:1 1 UDP 2113937151 " + address + " " + std::to_string(port) + " typ host\r\n";
+    sdp += "a=end-of-candidates\r\n";
+    return sdp;
+}
+
+extern "C" uint32_t rtcw_peer_create_direct(const char* ufrag, const char* address, uint16_t port, char* err,
+                                            size_t err_size)
+{
+    if (!g_ready) {
+        set_error(err, err_size, "webrtc not started");
+        return 0;
+    }
+    rtc::Configuration config             = g_config;
+    config.disableFingerprintVerification = true;
+    config.disableAutoNegotiation         = true;
+    std::shared_ptr<Peer> peer;
+    uint32_t              id = make_peer(config, peer, err, err_size);
+    if (id == 0) {
+        return 0;
+    }
+    try {
+        std::string u(ufrag);
+        peer->pc->setRemoteDescription(
+            rtc::Description(synthetic_offer(u, std::string(address), port), rtc::Description::Type::Offer));
+        rtc::LocalDescriptionInit init;
+        init.iceUfrag = u;
+        init.icePwd   = u;
+        peer->pc->setLocalDescription(rtc::Description::Type::Answer, init);
+        return id;
+    } catch (const std::exception& e) {
+        set_error(err, err_size, e.what());
+        forget(id);
         return 0;
     }
 }
@@ -357,7 +477,7 @@ extern "C" int rtcw_poll(rtcw_event_t* ev)
     while (!g_events.empty()) {
         rtcw_event_t e = g_events.front();
         g_events.pop_front();
-        if (g_peers.find(e.peer) == g_peers.end()) {
+        if (e.peer != 0 && g_peers.find(e.peer) == g_peers.end()) {
             std::free(e.data); /* closed since */
             continue;
         }

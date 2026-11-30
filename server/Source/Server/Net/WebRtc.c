@@ -467,20 +467,25 @@ void webrtc_start(server_t* server)
     }
     LOG_STATUS("WebRTC (browsers) on UDP port %u, ICE servers: %s", (unsigned) rtc_port,
                rtc_ice_count ? ice_text : "none");
+    LOG_INFO("WebRTC certificate: %s", webrtc_fingerprint());
+    /* WebRTC direct: a browser that read this server's address, port and
+       fingerprint in the master's list connects with no offer at all */
+    if (!rtcw_direct_listen(rtc_port, err, sizeof err)) {
+        LOG_WARNING("webrtc: no direct joins (%s): browsers join through a room only", err);
+    }
     evt_log(NULL, "webrtc", "action=start port=%u ice=%zu ice_servers=\"%s\"", (unsigned) rtc_port, rtc_ice_count,
             ice_text);
 }
 
 /* ---- offers ---- */
 
-/* an offer's answer goes back the way it came: the master's long poll, or
-   the match's room on the public relays (Net/Room.c) */
+/* an offer's answer goes back the way it came: the match's room on the
+   public relays (Net/Room.c), the one source of offers. A direct join has
+   none (its peers are answered) */
 static void _reply_answer(const char* offer_id, const char* sdp)
 {
     if (room_offer(offer_id)) {
         room_answer(offer_id, sdp);
-    } else {
-        master_answer(offer_id, sdp);
     }
 }
 
@@ -488,8 +493,6 @@ static void _reply_reject(const char* offer_id, const char* reason)
 {
     if (room_offer(offer_id)) {
         room_reject(offer_id, reason);
-    } else {
-        master_reject(offer_id, reason);
     }
 }
 
@@ -547,6 +550,32 @@ static int _offer_banned(const char* ip, int v4, const uint8_t ip4[4])
     return player_banned(&probe);
 }
 
+/* a peer of ours for libdatachannel's id: its conn, its address, its place
+   in the list. answered: nothing is waiting for its answer (direct joins) */
+static webrtc_peer_t* _peer_add(uint32_t id, const char* offer_id, const char* ip, uint32_t key, int v4,
+                                const uint8_t ip4[4], int answered)
+{
+    webrtc_peer_t* p = calloc(1, sizeof *p);
+    if (p == NULL) {
+        rtcw_close(id);
+        return NULL;
+    }
+    p->id             = id;
+    p->created        = get_real_nanos();
+    p->answered       = (uint8_t) answered;
+    p->conn.transport = &webrtc_transport;
+    p->conn.handle    = p;
+    p->conn.player_id = CONN_NO_PLAYER;
+    p->conn.family    = v4 ? 4 : 6;
+    memcpy(p->conn.ip4, ip4, 4);
+    snprintf(p->conn.address, sizeof p->conn.address, "%s", ip);
+    p->conn.key = key;
+    snprintf(p->offer_id, sizeof p->offer_id, "%s", offer_id);
+    p->next   = rtc_peers;
+    rtc_peers = p;
+    return p;
+}
+
 void webrtc_offer(server_t* server, const char* offer_id, const char* sdp, const char* ip)
 {
     const char* why = NULL;
@@ -573,25 +602,74 @@ void webrtc_offer(server_t* server, const char* offer_id, const char* sdp, const
         _reply_reject(offer_id, why);
         return;
     }
-    webrtc_peer_t* p = calloc(1, sizeof *p);
-    if (p == NULL) {
-        rtcw_close(id);
+    if (_peer_add(id, offer_id, ip, key, v4, ip4, 0) == NULL) {
         _reply_reject(offer_id, "server error");
         return;
     }
-    p->id             = id;
-    p->created        = get_real_nanos();
-    p->conn.transport = &webrtc_transport;
-    p->conn.handle    = p;
-    p->conn.player_id = CONN_NO_PLAYER;
-    p->conn.family    = v4 ? 4 : 6;
-    memcpy(p->conn.ip4, ip4, 4);
-    snprintf(p->conn.address, sizeof p->conn.address, "%s", ip);
-    p->conn.key = key;
-    snprintf(p->offer_id, sizeof p->offer_id, "%s", offer_id);
-    p->next   = rtc_peers;
-    rtc_peers = p;
     evt_log(NULL, "webrtc", "action=offer offer=%s ip=%s ok=1 peer=%u", offer_id, ip, id);
+}
+
+/* WebRTC direct (rtcw_direct_listen): a browser's first STUN request,
+   "<ufrag>\n<address>\n<port>". Its address is known before anything is
+   made, so bans and the limits are read now; the peer answers nothing (the
+   browser built this server's answer itself) */
+#define WEBRTC_DIRECT_PREFIX "direct:"
+/* peers one address may have joining at once */
+#define WEBRTC_DIRECT_PER_ADDRESS 4
+
+static void _direct(server_t* server, const char* line)
+{
+    char ufrag[260], ip[64];
+    unsigned port = 0;
+    const char* a = strchr(line, '\n');
+    const char* b = a != NULL ? strchr(a + 1, '\n') : NULL;
+    if (a == NULL || b == NULL || (size_t) (a - line) >= sizeof ufrag || (size_t) (b - a - 1) >= sizeof ip ||
+        sscanf(b + 1, "%u", &port) != 1 || port == 0 || port > 65535) {
+        return;
+    }
+    memcpy(ufrag, line, (size_t) (a - line));
+    ufrag[a - line] = '\0';
+    memcpy(ip, a + 1, (size_t) (b - a - 1));
+    ip[b - a - 1] = '\0';
+
+    char offer_id[64];
+    snprintf(offer_id, sizeof offer_id, WEBRTC_DIRECT_PREFIX "%.48s", ufrag);
+    /* the browser repeats its request until it is answered: one peer */
+    int      from_here = 0;
+    uint32_t key       = conn_key_of(ip);
+    for (webrtc_peer_t* p = rtc_peers; p != NULL; p = p->next) {
+        if (!p->dead && !strcmp(p->offer_id, offer_id)) {
+            return;
+        }
+        from_here += !p->dead && !p->connected && p->conn.key == key;
+    }
+    uint8_t     ip4[4] = {0, 0, 0, 0};
+    int         v4     = sscanf(ip, "%hhu.%hhu.%hhu.%hhu", &ip4[0], &ip4[1], &ip4[2], &ip4[3]) == 4;
+    const char* why    = NULL;
+    if (server->protocol.num_players >= server->protocol.max_players) {
+        why = "server full";
+    } else if (_offer_banned(ip, v4, ip4)) {
+        why = "banned";
+    } else if (_pending() >= WEBRTC_MAX_PENDING || from_here >= WEBRTC_DIRECT_PER_ADDRESS) {
+        why = "too many joining";
+    }
+    if (why != NULL) {
+        /* nothing to send back: its STUN request goes unanswered and the
+           browser gives up (it says "no response") */
+        evt_log(NULL, "webrtc", "action=direct ip=%s ok=0 why=\"%s\"", ip, why);
+        return;
+    }
+    char     err[256] = "";
+    uint32_t id       = rtcw_peer_create_direct(ufrag, ip, (uint16_t) port, err, sizeof err);
+    if (id == 0) {
+        LOG_WARNING("webrtc: direct join from %s refused: %s", ip, err);
+        return;
+    }
+    if (_peer_add(id, offer_id, ip, key, v4, ip4, 1) == NULL) {
+        rtcw_close(id);
+        return;
+    }
+    evt_log(NULL, "webrtc", "action=direct ip=%s ok=1 peer=%u", ip, id);
 }
 
 /* ---- events ---- */
@@ -727,7 +805,13 @@ void webrtc_poll(server_t* server)
     }
     rtcw_event_t ev;
     while (rtcw_poll(&ev)) {
-        _on_event(server, &ev);
+        if (ev.kind == RTCW_INCOMING) {
+            if (ev.data != NULL) {
+                _direct(server, (const char*) ev.data);
+            }
+        } else {
+            _on_event(server, &ev);
+        }
         free(ev.data);
     }
     uint64_t        now = get_real_nanos();

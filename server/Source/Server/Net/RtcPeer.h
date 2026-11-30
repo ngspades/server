@@ -27,6 +27,8 @@ enum
     RTCW_CHANNEL_OPEN, /* channel 0 (reliable) or 1 (unreliable) */
     RTCW_MESSAGE,      /* data/len on channel; text when text is 1 */
     RTCW_CLOSED,       /* the connection or a channel closed or failed: why */
+    RTCW_INCOMING,     /* WebRTC direct: a browser's first STUN request, peer 0; data is
+                          "<ufrag>\n<address>\n<port>" (rtcw_direct_listen) */
 };
 
 typedef struct
@@ -62,6 +64,18 @@ void rtcw_shutdown(void);
 
 /* a peer answering the browser's offer; 0 when the offer was refused */
 uint32_t rtcw_peer_create(const char* offer_sdp, char* err, size_t err_size);
+
+/* WebRTC direct (the browser has no signalling: it built this server's
+   answer from the master's list, the way libp2p's webrtc-direct does):
+   every STUN request of an unknown ufrag on the port becomes an
+   RTCW_INCOMING event. 0 when the listener could not start */
+int rtcw_direct_listen(uint16_t port, char* err, size_t err_size);
+/* the peer for one RTCW_INCOMING: a synthetic offer from the browser's
+   ufrag (its ICE password too) and address, answered with that same ufrag
+   and password; the browser's DTLS certificate is not checked (anyone may
+   join a public server), the server's is the one the list gave it. 0 when
+   it failed */
+uint32_t rtcw_peer_create_direct(const char* ufrag, const char* address, uint16_t port, char* err, size_t err_size);
 /* the answer, malloc'd; NULL before RTCW_GATHERED */
 char* rtcw_local_sdp(uint32_t peer);
 /* 0 queued, -1 not open or failed */
