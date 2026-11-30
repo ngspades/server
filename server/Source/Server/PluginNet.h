@@ -24,9 +24,7 @@
 typedef enum
 {
     NET_LANE_PLUGINS,
-    NET_LANE_MASTER,        /* announce and leave */
-    NET_LANE_MASTER_POLL,   /* the long poll for offers */
-    NET_LANE_MASTER_ANSWER, /* answers to offers: due within 10 s */
+    NET_LANE_MASTER, /* announce and leave */
     NET_LANES
 } net_lane_t;
 

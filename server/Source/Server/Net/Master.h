@@ -11,8 +11,9 @@
  * - announce: at start, every 30 s and when the name, map, mode or player
  *   count changes, once over IPv4 and once over IPv6 (the master lists the
  *   address each call came from);
- * - poll: one long poll waiting for browsers' offers, handed to WebRTC
- *   (Net/WebRtc.cpp), whose answer or refusal goes back within 10 s;
+ * - no offers: a browser joins a listed server by WebRTC direct (it builds
+ *   the server's answer from the row's address, webrtc_port and
+ *   dtls_fingerprint, Net/WebRtc.c), a friend's match by its room (Net/Room.c);
  * - leave: on shutdown.
  *
  * Every body is signed with the server's Ed25519 key, made once and kept in
@@ -36,11 +37,6 @@ void master_start(struct server* server);
 void master_tick(struct server* server);
 /* sends leave (waits up to 3 s for it) */
 void master_stop(void);
-
-/* WebRTC's answer to an offer, or its refusal (the reason is shown to the
-   player) */
-void master_answer(const char* offer_id, const char* sdp);
-void master_reject(const char* offer_id, const char* reason);
 
 /* connect tokens: the reason a ClientCertificate must carry one from this
    connection ("internet"), NULL when it need not (tokens off, no key from

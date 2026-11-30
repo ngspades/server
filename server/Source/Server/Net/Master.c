@@ -30,10 +30,6 @@
 #define MASTER_PERIOD_NS (30ULL * NANO_IN_SECOND)
 /* a change (a player in or out) is announced, at most this often */
 #define MASTER_CHANGE_NS (5ULL * NANO_IN_SECOND)
-/* a failed poll waits before the next: a master that is down is not
-   hammered 60 times a second */
-#define MASTER_RETRY_NS (5ULL * NANO_IN_SECOND)
-#define MASTER_POLL_TIMEOUT_S 40 /* the master holds a poll up to 25 s */
 #define MASTER_075_MAX_PLAYERS 32 /* the 0.75 profile's row, as the public 0.75 list */
 
 static struct
@@ -54,9 +50,6 @@ static struct
         char     last_error[96];
         char     state[256]; /* what its last announce said, to see a change */
     } family[2]; /* IPv4, IPv6 */
-    uint32_t poll_call;
-    int      poll_family;
-    uint64_t poll_after;
     /* connect tokens (master_token_*): 0 off, 1 from the internet, 2 from
        local addresses too (SP_CONNECT_TOKENS=all, tests on one machine) */
     int           tokens;
@@ -307,60 +300,6 @@ static void _on_announced(int f, const plugin_net_result_t* r)
     evt_log(NULL, "master", "action=error call=announce family=%d why=\"%s\"", fam, why);
 }
 
-/* ---- offers ---- */
-
-static void _on_poll(const plugin_net_result_t* r)
-{
-    master.poll_call = 0;
-    if (r->status != 200) {
-        char why[96];
-        _why(r, why, sizeof why);
-        evt_log(NULL, "master", "action=error call=poll family=%d why=\"%s\"", master.poll_family, why);
-        master.poll_after = get_real_nanos() + MASTER_RETRY_NS;
-        return;
-    }
-    json_object* j      = r->body != NULL ? json_tokener_parse(r->body) : NULL;
-    json_object* offers = NULL;
-    if (j != NULL && json_object_object_get_ex(j, "offers", &offers) && json_object_is_type(offers, json_type_array))
-    {
-        for (size_t k = 0; k < json_object_array_length(offers); k++) {
-            json_object *o = json_object_array_get_idx(offers, k), *id = NULL, *sdp = NULL, *ip = NULL;
-            if (json_object_object_get_ex(o, "id", &id) && json_object_object_get_ex(o, "sdp", &sdp)) {
-                json_object_object_get_ex(o, "ip", &ip);
-                webrtc_offer(master.server, json_object_get_string(id), json_object_get_string(sdp),
-                             ip != NULL ? json_object_get_string(ip) : "");
-            }
-        }
-    }
-    json_object_put(j);
-}
-
-static void _offer_call(const char* offer_id, const char* type, const char* key, const char* value)
-{
-    if (!master.on) {
-        return;
-    }
-    json_object* b = json_object_new_object();
-    json_object_object_add(b, "type", json_object_new_string(type));
-    json_object_object_add(b, "offer", json_object_new_string(offer_id));
-    json_object_object_add(b, key, json_object_new_string(value));
-    /* over the family the offer came by: the master knows this server by it */
-    if (_post(NET_LANE_MASTER_ANSWER, "/v1/answer", b, master.poll_family, 8) == 0) {
-        evt_log(NULL, "master", "action=error call=%s why=queue_full", type);
-    }
-    json_object_put(b);
-}
-
-void master_answer(const char* offer_id, const char* sdp)
-{
-    _offer_call(offer_id, "answer", "sdp", sdp);
-}
-
-void master_reject(const char* offer_id, const char* reason)
-{
-    _offer_call(offer_id, "reject", "reason", reason);
-}
-
 /* ---- lifecycle ---- */
 
 void master_start(server_t* server)
@@ -485,20 +424,6 @@ void master_tick(server_t* server)
         }
         free(r.body);
     }
-    while (net_done(NET_LANE_MASTER_POLL, &r)) {
-        if (r.id == master.poll_call) {
-            _on_poll(&r);
-        }
-        free(r.body);
-    }
-    while (net_done(NET_LANE_MASTER_ANSWER, &r)) {
-        if (r.status != 200) {
-            char why[96];
-            _why(&r, why, sizeof why);
-            evt_log(NULL, "master", "action=error call=answer why=\"%s\"", why);
-        }
-        free(r.body);
-    }
     if (server->map_name[0] == '\0') {
         return; /* between maps */
     }
@@ -515,20 +440,6 @@ void master_tick(server_t* server)
         if (master.family[f].sent == 0 || since >= MASTER_PERIOD_NS || (changed && since >= MASTER_CHANGE_NS)) {
             _announce(server, f);
             snprintf(master.family[f].state, sizeof master.family[f].state, "%s", state);
-        }
-    }
-
-    /* one poll waiting, over a family the master lists */
-    if (webrtc_port() != 0 && master.poll_call == 0 && now >= master.poll_after &&
-        (master.family[0].listed || master.family[1].listed))
-    {
-        master.poll_family = master.family[0].listed ? 4 : 6;
-        json_object* b     = json_object_new_object();
-        json_object_object_add(b, "type", json_object_new_string("poll"));
-        master.poll_call = _post(NET_LANE_MASTER_POLL, "/v1/poll", b, master.poll_family, MASTER_POLL_TIMEOUT_S);
-        json_object_put(b);
-        if (master.poll_call == 0) {
-            master.poll_after = now + MASTER_RETRY_NS;
         }
     }
 }
