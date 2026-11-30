@@ -63,6 +63,18 @@ static int p2p_code_char(char c) {
 	return c != 0 && strchr(p2p_alphabet, c) != NULL;
 }
 
+/* "ngspades://" at c, in any case: a room link (the desktop builds
+   register the scheme) */
+static int p2p_link_scheme(const char* c) {
+	static const char scheme[] = "ngspades://";
+	for(size_t k = 0; k < sizeof(scheme) - 1; k++) {
+		char ch = (char)(c[k] >= 'A' && c[k] <= 'Z' ? c[k] + 32 : c[k]);
+		if(ch != scheme[k])
+			return 0;
+	}
+	return 1;
+}
+
 static int p2p_space(char c) {
 	return c == ' ' || c == '\t' || c == '\r' || c == '\n';
 }
@@ -80,14 +92,14 @@ int p2p_code_norm(const char* pasted, char* out, size_t size_out) {
 		end--;
 	for(const char* c = pasted; c < end && n < size_out - 1; c++) {
 		/* a code may be told apart even in whatever message a friend
-		   sent: the separators and the scheme that came with a
-		   shortcut are out */
-		if(*c == '-' || *c == ' ' || *c == '\t')
+		   sent: the separators and a link's ngspades:// are out
+		   (a trailing slash too: a browser may add one) */
+		if(*c == '-' || *c == ' ' || *c == '\t' || *c == '/')
 			continue;
 		/* strncmp, not memcmp: it stops at the text's end, and a pasted
 		   text shorter than the scheme was read past its NUL */
-		if(!strncmp(c, "sadcode://", 10)) {
-			c += 9;
+		if(p2p_link_scheme(c)) {
+			c += 10;
 			continue;
 		}
 		if(!p2p_code_char(*c))
