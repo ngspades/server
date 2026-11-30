@@ -103,12 +103,13 @@ if(NOT SERVER_WEB_HOST)
 # and LTO below, which would apply to its C++ too. Offline builds (Flatpak)
 # point FETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL at a checkout with submodules.
 include(cmake/libdatachannel.cmake)
-# Atyha (common/atyha, MIT): the match's room on public Nostr relays
+# Atyha (common/atyha, a submodule of github.com/ngspades/atyha, MIT; its C
+# library is c/): the match's room on public Nostr relays
 # (Net/Room.c), its WebSocket libdatachannel's own. Needs libsodium.
 set(ATYHA_TESTS OFF CACHE BOOL "" FORCE)
 set(ATYHA_CURL OFF CACHE BOOL "" FORCE)
 set(ATYHA_WITH_LIBDATACHANNEL ON CACHE BOOL "" FORCE)
-add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common/atyha ${CMAKE_BINARY_DIR}/atyha)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common/atyha/c ${CMAKE_BINARY_DIR}/atyha)
 endif() # NOT SERVER_WEB_HOST
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
