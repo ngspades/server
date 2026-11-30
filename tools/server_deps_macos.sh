@@ -6,7 +6,7 @@
 #
 #   tools/server_deps_macos.sh <prefix>      (MACOSX_DEPLOYMENT_TARGET, default 12.0)
 #
-# OpenSSL (libdatachannel's DTLS, the master's signatures), json-c and Lua
+# OpenSSL (libdatachannel's DTLS, the master's signatures), json-c, Lua and libsodium
 # 5.4 land in <prefix> as .a only (no .dylib, so the linker can only take
 # the archive), with their pkg-config files. libcurl, zlib and readline
 # (libedit) are the system's, present on every Mac. Then:
@@ -38,6 +38,8 @@ fetch json-c https://s3.amazonaws.com/json-c_releases/releases/json-c-0.18.tar.g
 	876ab046479166b869afc6896d288183bbc0e5843f141200c677b3e8dfb11724
 fetch lua https://www.lua.org/ftp/lua-5.4.7.tar.gz \
 	9fbf5e28ef86c69858f6d3d34eccc32e911c1a28b4120ff3e84aaa70cfbf1e30
+fetch libsodium https://github.com/jedisct1/libsodium/releases/download/1.0.20-RELEASE/libsodium-1.0.20.tar.gz \
+	ebb65ef6ca439333c2bb41a0c1990587288da07f6c7fd07cb3a18cc18d30ce19
 
 # OpenSSL: libcrypto and libssl only, no shared libraries, no docs; its
 # certificates are never read (libcurl is the system's)
@@ -70,6 +72,13 @@ Cflags: -I\${prefix}/include/lua5.4
 Libs: -L\${prefix}/lib -llua5.4
 Libs.private: -lm
 EOF
+
+# libsodium: Atyha's crypto (common/atyha: the match's room), static
+(cd "$work/libsodium" &&
+	./configure --disable-shared --enable-static --prefix="$prefix" \
+		CFLAGS="-O2 -mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET" >/dev/null &&
+	make -j"$jobs" >/dev/null &&
+	make install >/dev/null)
 
 rm -f "$prefix"/lib/*.dylib
 ls -l "$prefix/lib"

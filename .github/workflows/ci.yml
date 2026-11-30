@@ -37,7 +37,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake pkg-config \
             libjson-c-dev libssl-dev libcurl4-openssl-dev zlib1g-dev libreadline-dev \
-            liblua5.4-dev
+            liblua5.4-dev libsodium-dev
 
       - name: Cache the fetched dependencies (libdatachannel)
         uses: actions/cache@v4
@@ -85,7 +85,7 @@ jobs:
           submodules: recursive
 
       - name: Dependencies
-        run: brew install json-c openssl@3 lua pkg-config
+        run: brew install json-c openssl@3 lua pkg-config libsodium
 
       - name: Build (Release, -Werror)
         run: make server
