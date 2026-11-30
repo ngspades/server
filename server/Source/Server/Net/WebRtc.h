@@ -6,8 +6,11 @@
 /*
  * The browsers' transport (docs/web.md phase 2, docs/protocol-1.0.md
  * "WebRTC transport"): libdatachannel, every peer on one UDP port (ICE UDP
- * mux, [webrtc] port, default the game port + 1). A browser's offer comes
- * through the master (Net/Master.c), the answer goes back through it. Two
+ * mux, [webrtc] port, default the game port + 1). A browser joins a listed
+ * server by WebRTC direct: it builds this server's answer from the master's
+ * row (address, webrtc_port, dtls_fingerprint) and its first STUN request
+ * makes the peer (rtcw_direct_listen); a friend's match takes offers from
+ * its room (Net/Room.c), answered through it. Two
  * DataChannels the browser opens, "reliable" (ENet channel 0) and
  * "unreliable" (channel 1); text messages are control ("connect <n>",
  * "disconnect <reason>"), binary ones are game packets, one a message, of
@@ -58,8 +61,9 @@ const webrtc_ice_t* webrtc_ice_servers(size_t* n);
    empty until known */
 const char* webrtc_fingerprint(void);
 
-/* a browser's offer from the master: answered (or rejected) through
-   master_answer / master_reject from webrtc_poll, within the master's 10 s */
+/* a friend's offer from the match's room (Net/Room.c): answered (or
+   rejected) through the room from webrtc_poll. A listed server's browsers
+   join with no offer (WebRTC direct, rtcw_direct_listen) */
 void webrtc_offer(struct server* server, const char* offer_id, const char* sdp, const char* ip);
 
 int webrtc_count_from(uint32_t key, const conn_t* except);
