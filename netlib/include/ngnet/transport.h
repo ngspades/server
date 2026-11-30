@@ -128,8 +128,18 @@ extern const struct transport_impl transport_web_rtc_impl;
 extern const struct transport_impl transport_rtc_native_impl;
 extern const struct transport_impl transport_worker_impl;
 
-/* does this build carry the join code at all (a desktop with WebRTC) */
+/* does this build carry the join code at all (a desktop with WebRTC, or
+   the browser) */
 int transport_has_code_join(void);
+/* the room's password for the next join by code ("" none: most rooms have
+   none). Kept until changed */
+void transport_set_code_password(const char* password);
+const char* transport_code_password(void);
+/* the last join by code failed on its password (wrong, or none given to
+   a room that has one): the player is asked for it. Set by the code
+   transports, cleared at every connect */
+int transport_code_wrong_password(void);
+void transport_code_mark_wrong_password(void);
 /* how long a native connect waits for its CONNECT event (the join by
    code's signalling, ICE and DTLS take seconds longer than ENet's look) */
 float transport_connect_wait(void);

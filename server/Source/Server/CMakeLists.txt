@@ -247,6 +247,7 @@ set(SERVER_SOURCES
     Net/Conn.c
     Net/EnetConn.c
     Net/WebRtc.c
+    Net/Room.c
     Net/RtcPeer.cpp
     Net/Master.c
     Plugins.c
@@ -267,6 +268,7 @@ if(SERVER_WEB_HOST)
     list(REMOVE_ITEM SERVER_SOURCES
         Net/EnetConn.c
         Net/WebRtc.c
+        Net/Room.c
         Net/RtcPeer.cpp
         Net/Master.c
         Ping.c

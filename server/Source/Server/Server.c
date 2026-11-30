@@ -43,6 +43,7 @@
 #include <Server/Net/Conn.h>
 #include <Server/Net/EnetConn.h>
 #include <Server/Net/WebRtc.h>
+#include <Server/Net/Room.h>
 #include <Server/Net/Master.h>
 #include <Server/SpawnProtect.h>
 #include <Server/GameplayPhysics.h>
@@ -595,6 +596,7 @@ static void _server_update(server_t* server)
 #else
     conn_enet_poll(server);
     webrtc_poll(server);
+    room_poll(server);
 #endif
 }
 
@@ -890,6 +892,7 @@ static void _server_shutdown(void)
         master075_stop(&server);
     }
     master_stop();
+    room_stop();
     webrtc_stop();
     rcon_stop();
     plugins_shutdown(&server);
@@ -1001,6 +1004,7 @@ void server_start(server_args args, int startup_bots)
     bots_init(&server);
     rcon_start(&server);
     webrtc_start(&server);
+    room_start(&server);
     master_start(&server);
     if (profile_is_075()) {
         master075_start(&server); /* the public 0.75 masters */

@@ -103,6 +103,12 @@ if(NOT SERVER_WEB_HOST)
 # and LTO below, which would apply to its C++ too. Offline builds (Flatpak)
 # point FETCHCONTENT_SOURCE_DIR_LIBDATACHANNEL at a checkout with submodules.
 include(cmake/libdatachannel.cmake)
+# Atyha (common/atyha, MIT): the match's room on public Nostr relays
+# (Net/Room.c), its WebSocket libdatachannel's own. Needs libsodium.
+set(ATYHA_TESTS OFF CACHE BOOL "" FORCE)
+set(ATYHA_CURL OFF CACHE BOOL "" FORCE)
+set(ATYHA_WITH_LIBDATACHANNEL ON CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../common/atyha ${CMAKE_BINARY_DIR}/atyha)
 endif() # NOT SERVER_WEB_HOST
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -163,7 +169,7 @@ include_directories(${CURL_INCLUDE_DIRS})
 
 set(SERVER_JSONC_LIBS json-c)
 set(SERVER_READLINE_LIBS readline)
-set(SERVER_NET_LIBS datachannel OpenSSL::Crypto)
+set(SERVER_NET_LIBS datachannel OpenSSL::Crypto atyha_libdatachannel)
 endif()
 # a static library does not bring its own dependencies: pkg-config's static
 # lists name them (libcurl's TLS, compression and IDN libraries, readline's

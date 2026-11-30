@@ -5,6 +5,12 @@
 set(SPADESX_SOURCES
     Main.c
 )
+# netlib's join code (p2p.c, with its log hook host.c): --join-code is read
+# by its rule. Not on the Switch, whose game already links them (it links
+# this server in as a library)
+if(NOT SERVER_SWITCH_HOST)
+    list(APPEND SPADESX_SOURCES ${NGNET_COMMON_SOURCES})
+endif()
 
 target_sources(SpadesX
     PRIVATE

@@ -15,6 +15,7 @@
 #include <Server/Net/EnetConn.h>
 #include <Server/Net/Master.h>
 #include <Server/Net/WebRtc.h>
+#include <Server/Net/Room.h>
 #include <Util/Log.h>
 
 /* ---- ENet (Net/EnetConn.c): no UDP host in a worker ---- */
@@ -34,6 +35,20 @@ void webrtc_start(struct server* server)
 }
 
 void webrtc_stop(void) {}
+
+/* ---- the room (Net/Room.c): the page itself opens it (workerbridge.js) ---- */
+
+void room_start(struct server* server)
+{
+    (void) server;
+}
+
+void room_poll(struct server* server)
+{
+    (void) server;
+}
+
+void room_stop(void) {}
 
 int webrtc_count_from(uint32_t key, const conn_t* except)
 {

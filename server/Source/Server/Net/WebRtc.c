@@ -3,6 +3,7 @@
 #include <Server/EventLog.h>
 #include <Server/Profile.h>
 #include <Server/Net/Master.h>
+#include <Server/Net/Room.h>
 #include <Server/Net/RtcPeer.h>
 #include <Server/Net/WebRtc.h>
 #include <Server/Player.h>
@@ -472,6 +473,60 @@ void webrtc_start(server_t* server)
 
 /* ---- offers ---- */
 
+/* an offer's answer goes back the way it came: the master's long poll, or
+   the match's room on the public relays (Net/Room.c) */
+static void _reply_answer(const char* offer_id, const char* sdp)
+{
+    if (room_offer(offer_id)) {
+        room_answer(offer_id, sdp);
+    } else {
+        master_answer(offer_id, sdp);
+    }
+}
+
+static void _reply_reject(const char* offer_id, const char* reason)
+{
+    if (room_offer(offer_id)) {
+        room_reject(offer_id, reason);
+    } else {
+        master_reject(offer_id, reason);
+    }
+}
+
+/* a room's friend has no address until ICE found it: a key of its own
+   meanwhile (FNV-1a of the offer's id), never 0, which every one of them
+   would share and so count against one address's limit */
+static uint32_t _offer_key(const char* offer_id)
+{
+    uint32_t h = 2166136261u;
+    for (const char* c = offer_id; *c; c++) {
+        h = (h ^ (uint8_t) *c) * 16777619u;
+    }
+    return h | 1u;
+}
+
+/* "1.2.3.4:5678", "2804:...:6229:5678" or "[::1]:5678" (libdatachannel's remoteAddress) -> the address alone */
+static void _host_part(const char* remote, char* out, size_t size)
+{
+    const char* start = remote;
+    size_t      n;
+    if (*start == '[') {
+        start++;
+        const char* end = strchr(start, ']');
+        n               = end != NULL ? (size_t) (end - start) : strlen(start);
+    } else {
+        /* libdatachannel writes "address:port" for IPv6 as well, without
+           brackets: the port is always after the last colon */
+        const char* colon = strrchr(start, ':');
+        n                 = colon != NULL ? (size_t) (colon - start) : strlen(start);
+    }
+    if (n >= size) {
+        n = size - 1;
+    }
+    memcpy(out, start, n);
+    out[n] = '\0';
+}
+
 static int _pending(void)
 {
     int n = 0;
@@ -495,14 +550,14 @@ static int _offer_banned(const char* ip, int v4, const uint8_t ip4[4])
 void webrtc_offer(server_t* server, const char* offer_id, const char* sdp, const char* ip)
 {
     const char* why = NULL;
-    uint32_t    key = conn_key_of(ip);
+    uint32_t    key = *ip ? conn_key_of(ip) : _offer_key(offer_id);
     uint8_t     ip4[4] = {0, 0, 0, 0};
     int         v4     = sscanf(ip, "%hhu.%hhu.%hhu.%hhu", &ip4[0], &ip4[1], &ip4[2], &ip4[3]) == 4;
     if (rtc_port == 0) {
         why = "this server takes no browsers now";
     } else if (server->protocol.num_players >= server->protocol.max_players) {
         why = "server full";
-    } else if (_offer_banned(ip, v4, ip4)) {
+    } else if (*ip && _offer_banned(ip, v4, ip4)) {
         why = "banned";
     } else if (_pending() >= WEBRTC_MAX_PENDING) {
         why = "too many joining, try again";
@@ -515,13 +570,13 @@ void webrtc_offer(server_t* server, const char* offer_id, const char* sdp, const
     }
     if (why != NULL) {
         evt_log(NULL, "webrtc", "action=offer offer=%s ip=%s ok=0 why=\"%s\"", offer_id, ip, why);
-        master_reject(offer_id, why);
+        _reply_reject(offer_id, why);
         return;
     }
     webrtc_peer_t* p = calloc(1, sizeof *p);
     if (p == NULL) {
         rtcw_close(id);
-        master_reject(offer_id, "server error");
+        _reply_reject(offer_id, "server error");
         return;
     }
     p->id             = id;
@@ -584,6 +639,23 @@ static void _on_text(server_t* server, webrtc_peer_t* p, const char* text)
     p->connected = 1;
     char remote[96];
     rtcw_remote_address(p->id, remote, sizeof remote);
+    /* a room's friend came with no address (Net/Room.c): ICE found it, and
+       bans and the per-address limit read it from now on */
+    if (!p->conn.address[0] && remote[0]) {
+        char    ip[64];
+        uint8_t ip4[4] = {0, 0, 0, 0};
+        _host_part(remote, ip, sizeof ip);
+        int v4 = sscanf(ip, "%hhu.%hhu.%hhu.%hhu", &ip4[0], &ip4[1], &ip4[2], &ip4[3]) == 4;
+        snprintf(p->conn.address, sizeof p->conn.address, "%s", ip);
+        p->conn.family = v4 ? 4 : 6;
+        memcpy(p->conn.ip4, ip4, 4);
+        p->conn.key = conn_key_of(ip) ? conn_key_of(ip) : p->conn.key;
+        if (_offer_banned(ip, v4, ip4)) {
+            evt_log(NULL, "webrtc", "action=refused peer=%u ip=%s why=banned", p->id, ip);
+            _gone(server, p, 1, "banned");
+            return;
+        }
+    }
     server_conn_connect(server, &p->conn, (uint32_t) data);
     /* after: the player it became, -1 when it was refused */
     evt_log(NULL, "webrtc", "action=connected peer=%u player=%d ip=%s ice=%s data=%lu channels=%u", p->id,
@@ -605,12 +677,12 @@ static void _on_event(server_t* server, rtcw_event_t* ev)
             }
             char* sdp = rtcw_local_sdp(p->id);
             if (sdp == NULL) {
-                master_reject(p->offer_id, "server error");
+                _reply_reject(p->offer_id, "server error");
                 _gone(server, p, 0, "no_answer");
                 break;
             }
             p->answered = 1;
-            master_answer(p->offer_id, sdp);
+            _reply_answer(p->offer_id, sdp);
             evt_log(NULL, "webrtc", "action=answer peer=%u offer=%s after_ms=%llu", p->id, p->offer_id,
                     (unsigned long long) ((get_real_nanos() - p->created) / NANO_IN_MILLI));
             free(sdp);
@@ -663,7 +735,7 @@ void webrtc_poll(server_t* server)
     while (*at != NULL) {
         webrtc_peer_t* p = *at;
         if (!p->dead && !p->answered && now - p->created > WEBRTC_ANSWER_NS) {
-            master_reject(p->offer_id, "the server could not answer in time");
+            _reply_reject(p->offer_id, "the server could not answer in time");
             _gone(server, p, 0, "answer_timeout");
         } else if (!p->dead && !p->connected && !p->closing && now - p->created > WEBRTC_CONNECT_NS) {
             _gone(server, p, 0, "no_connect");

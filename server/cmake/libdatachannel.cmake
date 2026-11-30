@@ -28,7 +28,7 @@ FetchContent_Declare(
 )
 
 set(NO_MEDIA ON CACHE BOOL "" FORCE)
-set(NO_WEBSOCKET ON CACHE BOOL "" FORCE)
+set(NO_WEBSOCKET OFF CACHE BOOL "" FORCE) # atyha's relays (common/atyha, ws_libdatachannel.c)
 set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
 set(NO_TESTS ON CACHE BOOL "" FORCE)
 # its own static library (and its submodules'), whatever the project builds

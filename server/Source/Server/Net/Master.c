@@ -217,19 +217,8 @@ static void _announce(server_t* server, int f)
         json_object_object_add(b, "ice_servers", list);
     }
     json_object_object_add(b, "info", ping_info(server));
-    /* a listen server whose host ticked "friends join by code"
-       (--join-code): the master maps the code to this server and every
-       player that asks for it is relayed here (its row off the public
-       list unless --public asked). A 0.75 profile server joins the
-       ENet way and never uncovers the code */
-    if (server->join_code[0] && !profile_is_075()) {
-        json_object_object_add(b, "join_code", json_object_new_string(server->join_code));
-        if (server->listen_private) {
-            json_object_object_add(b, "unlisted", json_object_new_boolean(1));
-        }
-        evt_log(NULL, "master", "action=announce join_code=%s unlisted=%d", server->join_code,
-                (int) server->listen_private);
-    }
+    /* the join code is never told to the master: friends find the match
+       through its room on the public relays (Net/Room.c) */
     master.family[f].call = _post(NET_LANE_MASTER, "/v1/announce", b, f == 0 ? 4 : 6, 10);
     master.family[f].sent = get_real_nanos();
     json_object_put(b);
@@ -441,13 +430,9 @@ void master_start(server_t* server)
     /* a listen server (a player's own match with its bots, started from
        the menu) stays off the public list unless its host asked for it
        (--public): every singleplayer match was listed, and anyone could
-       join it. One with a join code still announces: the code, not the
-       list, is where its players find it */
-    if (server->join_code[0] && profile_is_075()) {
-        LOG_WARNING("master: the join code is the 1.0 profile's (a 0.75 profile join needs a forwarded port)");
-        return;
-    }
-    if (server->listen_private && !server->join_code[0]) {
+       join it. A join code changes nothing here: its friends come through
+       the match's room (Net/Room.c), not the master */
+    if (server->listen_private) {
         LOG_INFO("master: not listed (a listen server; --public lists it)");
         return;
     }
