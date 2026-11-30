@@ -8,3 +8,6 @@
 [submodule "server/Extern/tomlc99/tomlc99"]
 	path = server/Extern/tomlc99/tomlc99
 	url = https://github.com/cktan/tomlc99
+[submodule "common/atyha"]
+	path = common/atyha
+	url = https://github.com/ngspades/atyha
