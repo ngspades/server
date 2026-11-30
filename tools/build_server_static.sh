@@ -21,6 +21,7 @@ apk add --no-cache \
 	build-base cmake git linux-headers perl pkgconf file ca-certificates \
 	openssl-dev openssl-libs-static zlib-dev zlib-static \
 	json-c-dev lua5.4-dev readline-dev readline-static ncurses-dev ncurses-static \
+	libsodium-dev libsodium-static \
 	curl-dev curl-static brotli-static zstd-static libpsl-static libidn2-static \
 	libunistring-static nghttp2-static c-ares-dev >/dev/null
 

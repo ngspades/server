@@ -15,6 +15,7 @@
 #include <Util/TOMLHelpers.h>
 #include <Util/Log.h>
 #include <Util/Types.h>
+#include <ngnet/p2p.h>
 #include <uthash/utlist.h>
 #include <Util/Alloc.h>
 #include <signal.h>
@@ -821,23 +822,17 @@ int main(int argc, char** argv)
         }
     }
     if (join_code_arg != NULL) {
-        /* the player's paste: separators and the case out */
-        char   out[sizeof(get_server()->join_code)];
-        size_t n = 0;
-        for (const char* c = join_code_arg; *c && n + 1 < sizeof(out); c++) {
-            if (*c == '-' || *c == ' ') {
-                continue;
-            }
-            out[n++] = (char) (*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
-        }
-        out[n] = '\0';
-        if (n == 6) {
+        /* the player's paste, read by ngnet's rule (Atyha's codes): eight
+           letters and digits nobody misreads, a ngspades:// link too */
+        char out[sizeof(get_server()->join_code)];
+        if (p2p_code_norm(join_code_arg, out, sizeof out)) {
             snprintf(get_server()->join_code, sizeof(get_server()->join_code), "%s", out);
-            /* the host sees in the log what its friends will type (and a
-               test reads it without the master) */
-            LOG_STATUS("Join code: %c%c%c-%c%c%c", out[0], out[1], out[2], out[3], out[4], out[5]);
+            /* the host sees in the log what its friends will type */
+            char shown[16];
+            p2p_code_display(out, shown, sizeof shown);
+            LOG_STATUS("Join code: %s", shown);
         } else {
-            LOG_WARNING("--join-code %s: a code is six letters and digits (like ABC-DEF)", join_code_arg);
+            LOG_WARNING("--join-code %s: a code is eight letters and digits (like HK4M-7TRW)", join_code_arg);
         }
     }
 

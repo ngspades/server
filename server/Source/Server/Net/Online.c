@@ -40,7 +40,6 @@ static struct
     int      tokens;
     char     state[256]; /* what the list shows: a change of it refreshes the info at once */
     uint64_t info_at;    /* real nanos of the last info */
-    char     code[16];   /* the join code already announced in the log */
 } online;
 
 /* ---- ngnet's log and events into the game's ---- */
@@ -201,6 +200,11 @@ static int _on_offer(void* user, const char* ip, const char** reason)
         *reason = "server full";
         return 1;
     }
+    /* a room's offer has no address yet (it came through Atyha's relays):
+       ngnet asks again with the one ICE found, at the friend's "connect" */
+    if (*ip == '\0') {
+        return 0;
+    }
     /* the browser's address as the ban check reads a connection's */
     conn_t  probe;
     uint8_t ip4[4] = {0, 0, 0, 0};
@@ -352,8 +356,9 @@ void online_start(server_t* server)
     }
 
     /* WebRTC is the players' own matches' (a join code: the friend's
-       client, or a browser, comes through the master's signalling); a
-       dedicated server opens it too when its config says so */
+       client, or a browser, comes through the match's room on Atyha's public
+       relays); a dedicated server opens it too when its config says so, and
+       browsers then join it by WebRTC direct from the master's list */
     int webrtc_on = webrtc_enabled || server->join_code[0];
     if (!webrtc_on) {
         LOG_INFO("WebRTC: off (a join code turns it on; [webrtc] enabled for a dedicated server)");
@@ -365,13 +370,13 @@ void online_start(server_t* server)
     /* a listen server (a player's own match with its bots, started from
        the menu) stays off the public list unless its host asked for it
        (--public): every singleplayer match was listed, and anyone could
-       join it. One with a join code still announces: the code, not the
-       list, is where its players find it */
+       join it. A join code changes nothing here: its friends come through
+       the match's room, never the master */
     int master_on = 1;
     if (server->join_code[0] && profile_is_075()) {
-        LOG_WARNING("master: the join code is the 1.0 profile's (a 0.75 profile join needs a forwarded port)");
-        master_on = 0;
-    } else if (server->listen_private && !server->join_code[0]) {
+        LOG_WARNING("room: the join code is the 1.0 profile's (a 0.75 profile join needs a forwarded port)");
+    }
+    if (server->listen_private) {
         LOG_INFO("master: not listed (a listen server; --public lists it)");
         master_on = 0;
     } else if (!master_enabled || url[0] == '\0') {
@@ -414,12 +419,19 @@ void online_start(server_t* server)
         ngnet_set("country", country);
     }
     /* a listen server whose host ticked "friends join by code" (--join-code):
-       the master maps the code to this server and every player that asks for
-       it is relayed here (its row off the public list unless --public asked).
-       A 0.75 profile server joins the ENet way and never uncovers the code */
+       ngnet opens the match's room under it on Atyha's public relays, with the
+       room's password (SP_JOIN_PASSWORD, from the host's client: never on the
+       command line), and logs "Room <code> open" once a relay confirmed it
+       (the host's client reads that line). A 0.75 profile server joins the
+       ENet way and opens no room */
     if (server->join_code[0] && !profile_is_075()) {
+        const char* password = getenv("SP_JOIN_PASSWORD");
         ngnet_set("join_code", server->join_code);
-        ngnet_set("unlisted", server->listen_private ? "1" : "0");
+        ngnet_set("join_password", password != NULL ? password : "");
+        ngnet_set("room_app", "ngspades");
+    }
+    if (server->listen_private) {
+        ngnet_set("unlisted", "1");
     }
     _on_publish(server, 1);
 
@@ -447,14 +459,6 @@ void online_tick(server_t* server)
         _on_publish(server, 0);
     }
     ngnet_service();
-    /* the player's code, exactly as a friend reads it (`XXX-XXX`, the
-       listenserver log line the host's client looks for), once the master
-       has assigned it */
-    const char* code = ngnet_join_code();
-    if (strlen(code) == 6 && strcmp(code, online.code) != 0) {
-        snprintf(online.code, sizeof online.code, "%s", code);
-        LOG_STATUS("Join code: %c%c%c-%c%c%c", code[0], code[1], code[2], code[3], code[4], code[5]);
-    }
 }
 
 void online_stop(void)
