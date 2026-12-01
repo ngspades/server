@@ -373,9 +373,6 @@ void online_start(server_t* server)
        join it. A join code changes nothing here: its friends come through
        the match's room, never the master */
     int master_on = 1;
-    if (server->join_code[0] && profile_is_075()) {
-        LOG_WARNING("room: the join code is the 1.0 profile's (a 0.75 profile join needs a forwarded port)");
-    }
     if (server->listen_private) {
         LOG_INFO("master: not listed (a listen server; --public lists it)");
         master_on = 0;
@@ -422,9 +419,11 @@ void online_start(server_t* server)
        ngnet opens the match's room under it on Atyha's public relays, with the
        room's password (SP_JOIN_PASSWORD, from the host's client: never on the
        command line), and logs "Room <code> open" once a relay confirmed it
-       (the host's client reads that line). A 0.75 profile server joins the
-       ENet way and opens no room */
-    if (server->join_code[0] && !profile_is_075()) {
+       (the host's client reads that line). Both profiles open it: a 0.75
+       client (ZeroSpades, KyroSpades) joins the room over WebRTC with its
+       version as the connect data, and the 0.75 session runs on the same
+       conn_t as an ENet peer's */
+    if (server->join_code[0]) {
         const char* password = getenv("SP_JOIN_PASSWORD");
         ngnet_set("join_code", server->join_code);
         ngnet_set("join_password", password != NULL ? password : "");
