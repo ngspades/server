@@ -59,6 +59,8 @@ map_rotation_mode = "toml"
 welcome_messages = [
     "Welcome to {game}, classic CTF for Ace of Spades 0.75!",
     "Bots fill the teams: they dig, build and swim like players",
+    "Type /addbot [n] [blue|green] in the chat to add bots, /kickbots to remove them",
+    "Type /help to see every command",
     "{game} is still in development, so expect some bugs"
 ]
 
