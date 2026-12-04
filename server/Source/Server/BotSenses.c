@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     What a bot knows of the others: sight (from the eye to the head, chest
     or legs, cached per pair), the enemy it picks, what it hears (digs,

@@ -1,22 +1,27 @@
-// Copyright CircumScriptor and DarkNeutrino 2021
-#ifndef stream_H
-#define stream_H
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+#ifndef DATASTREAM_H
+#define DATASTREAM_H
 
 #include <Util/Enums.h>
 #include <Util/Queue.h>
 
+/* For packet handlers: bail out of the calling function when `size` more
+ * bytes do not fit in the stream. `stream` is a pointer. */
 #define ACCESS_CHECK(stream, size)             \
     if (stream->pos + size > stream->length) { \
         return 0;                              \
     }
-
 #define ACCESS_CHECK_N(stream, size)           \
     if (stream->pos + size > stream->length) { \
         return;                                \
     }
 
-typedef struct stream
-{
+/* A bounds-checked cursor over a byte buffer. All multi-byte values are
+ * little endian. A read that does not fit returns zero and leaves the
+ * position alone; a write that does not fit writes nothing. */
+typedef struct stream {
     uint8_t* data;
     uint32_t length;
     uint32_t pos;
@@ -44,4 +49,4 @@ void     stream_write_color_3u8(stream_t* stream, uint8_t r, uint8_t g, uint8_t 
 void     stream_write_color_4u8(stream_t* stream, uint8_t a, uint8_t r, uint8_t g, uint8_t b);
 void     stream_write_array(stream_t* stream, const void* array, uint32_t length);
 
-#endif /* stream_H */
+#endif

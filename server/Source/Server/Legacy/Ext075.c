@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The 0.75 protocol extensions our server offers, as ZeroSpades speaks them
  * (docs/plan-075-server.md section 7): ExtInfo (60), BetterSpades' Player

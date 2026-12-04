@@ -1,4 +1,8 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/Commands/Commands.h>
+#include <Server/Console.h>
 #include <Server/Server.h>
 #include <Server/Structs/ServerStruct.h>
 #include <Util/Log.h>
@@ -6,78 +10,97 @@
 #include <readline/history.h>
 #include <readline/readline.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
-/* nanosleep exists everywhere we build (POSIX, and MinGW's winpthreads);
-   sleep() is not reliably declared on Windows */
-static void _console_sleep(time_t seconds)
-{
-    struct timespec t = {seconds, 0};
-    nanosleep(&t, NULL);
-}
-
 #ifdef __APPLE__
-/* macOS ships libedit as "readline"; the GNU helpers below do not exist
-   there, so provide local no-ops to keep the console working */
+/* macOS ships libedit in place of readline; supply the two missing calls */
 static void rl_replace_line(const char* text, int clear_undo)
 {
     (void) text;
     (void) clear_undo;
 }
-static void rl_clear_history(void) {}
+
+static void rl_clear_history(void)
+{
+}
 #endif
 
-volatile int ctrlc = 0;
+#define CONSOLE_PROMPT   "\033[0;34mConsole> \033[0;37m"
+#define SHUTDOWN_GRACE_S 5
+
+/* true while the exit confirmation question is unanswered */
+static volatile int exit_pending = 0;
+
+static void pause_seconds(long seconds)
+{
+    struct timespec span;
+    span.tv_sec  = seconds;
+    span.tv_nsec = 0;
+    nanosleep(&span, NULL);
+}
 
 void handle_sigint(void)
 {
-    ctrlc = 1;
     printf("\n");
+    exit_pending = 1;
     LOG_INFO_WITHOUT_TIME("Are you sure you want to exit? (Y/n)\n");
     rl_replace_line("", 0);
     rl_on_new_line();
     rl_redisplay();
 }
 
+/* Runs one line typed at the prompt. Returns 1 when the console should end. */
+static int dispatch_line(server_t* server, char* line)
+{
+    if (exit_pending) {
+        if (strcmp(line, "n") != 0) {
+            return 1;
+        }
+        exit_pending = 0;
+        return 0;
+    }
+    if (line[0] == '\0') {
+        return 0;
+    }
+    add_history(line);
+    pthread_mutex_lock(&server_lock);
+    command_handle(server, NULL, line, 1);
+    pthread_mutex_unlock(&server_lock);
+    return 0;
+}
+
 void* server_console(void* arg)
 {
     server_t* server = (server_t*) arg;
-    char*     buf;
 
-    /* Detached/background runs have no terminal (for example when the server
-       is spawned by the game for a listen server). Readline would return EOF
-       immediately and shut the server down, so only run the interactive
-       console when stdin is actually usable. */
     if (!server->console_enabled) {
+        /* embedded listen server without a terminal: readline would hit end of
+           input and stop the server, so idle until it is shut down elsewhere */
         while (server->running) {
-            _console_sleep(1);
+            pause_seconds(1);
         }
         return 0;
     }
 
-    while ((buf = readline("\x1B[0;34mConsole> \x1B[0;37m")) != NULL) {
-        if (ctrlc) { // "Are you sure?" prompt
-            if (strcmp("n", buf) != 0) {
-                break;
-            }
-            ctrlc = 0;
-        } else if (strlen(buf) > 0) {
-            add_history(buf);
-            pthread_mutex_lock(&server_lock);
-            player_t* player = NULL;
-            command_handle(server, player, buf, 1);
-            pthread_mutex_unlock(&server_lock);
+    for (;;) {
+        char* typed = readline(CONSOLE_PROMPT);
+        if (typed == NULL) {
+            break;
         }
-        free(buf);
+        int finished = dispatch_line(server, typed);
+        free(typed);
+        if (finished) {
+            break;
+        }
     }
+
     rl_clear_history();
     stop_server();
-
-    _console_sleep(5); // wait 5 seconds for the server to stop
-
-    // if this thread is not dead at this point, then we need to stop the server by force >:)
+    /* give the server a few seconds to wind down on its own */
+    pause_seconds(SHUTDOWN_GRACE_S);
     LOG_ERROR("Server did not respond for 5 seconds. Killing it with fire...");
     exit(-1);
-
     return 0;
 }

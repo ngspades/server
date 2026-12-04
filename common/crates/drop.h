@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The supply crates' air drop, after the retail game's Crate.update: the
  * figures BattleSpades recovered (include/battlespades/world/retail_effects.hpp:

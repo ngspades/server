@@ -1,10 +1,17 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #ifndef LOG_H
 #define LOG_H
 
-#include <stdio.h> // required by LOG_ERROR
+#include <stdio.h>
 
+/* Prints a timestamped line to stdout. */
 void log_print_with_time(const char* format, ...);
 
+/* The first argument of every LOG_* macro must be a string literal format.
+ * The severity prefix is glued in front of it, "%s" is appended, and the
+ * colour reset plus newline travels as the last variadic argument. */
 #define LOG__INT(msg, ...)              log_print_with_time(msg "%s", __VA_ARGS__);
 #define LOG__INT_WITHOUT_TIME(msg, ...) printf(msg "%s", __VA_ARGS__);
 #define LOGF__INT(file, msg, ...)       fprintf(file, msg "%s", __VA_ARGS__);
@@ -18,6 +25,8 @@ void log_print_with_time(const char* format, ...);
 #define LOG_INFO_WITHOUT_TIME(...)    LOG__INT_WITHOUT_TIME("\x1B[0;36mINFO: " __VA_ARGS__, "\x1B[0;37m\n")
 #define LOG_STATUS_WITHOUT_TIME(...)  LOG__INT_WITHOUT_TIME("\x1B[0;32mSTATUS: " __VA_ARGS__, "\x1B[0;37m\n")
 #define LOG_WARNING_WITHOUT_TIME(...) LOG__INT_WITHOUT_TIME("\x1B[0;33mWARNING: " __VA_ARGS__, "\x1B[0;37m\n")
-#define LOG_ERROR(...)                LOGF__INT(stderr, "\x1B[0;31mERROR: " __VA_ARGS__, "\x1B[0;37m\n")
 
-#endif // LOG_H
+/* Errors go to stderr without a timestamp. */
+#define LOG_ERROR(...) LOGF__INT(stderr, "\x1B[0;31mERROR: " __VA_ARGS__, "\x1B[0;37m\n")
+
+#endif

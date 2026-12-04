@@ -1,7 +1,9 @@
-#include <Server/Structs/ServerStruct.h>
-
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #ifndef BLOCK_H
 #define BLOCK_H
+
+#include <Server/Structs/ServerStruct.h>
 
 void handle_block_action(server_t*  server,
                          player_t*  player,

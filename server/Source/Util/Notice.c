@@ -1,122 +1,149 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/Legacy/Ext075.h>
 #include <Server/Legacy/Wire075.h>
+#include <Server/Net/Conn.h>
 #include <Server/Profile.h>
 #include <Server/Proto10/World.h>
 #include <Server/Structs/ServerStruct.h>
 #include <Util/Checks/PlayerChecks.h>
 #include <Util/Log.h>
 #include <Util/Notice.h>
-#include <uthash/uthash.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
-static char*  capture_buf  = NULL;
-static size_t capture_size = 0;
+enum {
+    NOTICE_TEXT_MAX = 1024,
+    KICK_TEXT_MAX   = 256,
+};
+
+/* Optional sink that mirrors every console line into a caller-owned buffer. */
+static struct {
+    char*  buf;
+    size_t cap;
+} mirror = {NULL, 0};
 
 void notice_capture(char* buf, size_t size)
 {
-    capture_buf  = buf;
-    capture_size = size;
+    mirror.buf = buf;
+    mirror.cap = size;
 }
 
-static void _captured(const char* line)
+static void mirror_append(const char* text)
 {
-    if (capture_buf != NULL) {
-        size_t used = strlen(capture_buf);
-        snprintf(capture_buf + used, capture_size - used, "%s\n", line);
+    if (mirror.buf == NULL) {
+        return;
+    }
+    const size_t filled = strlen(mirror.buf);
+    if (filled < mirror.cap) {
+        snprintf(mirror.buf + filled, mirror.cap - filled, "%s\n", text);
     }
 }
 
-static void _send(player_t* player, uint8_t console, notice_kind_t kind, const char* fMessage)
+static void console_line(const char* text)
+{
+    LOG_INFO("%s", text);
+    mirror_append(text);
+}
+
+static int player_unreachable(const player_t* player)
+{
+    return player == NULL || player->conn == NULL;
+}
+
+static void render(char* out, size_t cap, const char* fmt, va_list ap)
+{
+    vsnprintf(out, cap, fmt, ap);
+}
+
+static void deliver(player_t* player, uint8_t console, notice_kind_t kind, const char* text)
 {
     if (console) {
-        LOG_INFO("%s", fMessage);
-        _captured(fMessage);
+        console_line(text);
         return;
     }
+    if (!profile_is_075()) {
+        proto10_world_notice(player, text);
+        return;
+    }
+    legacy_send_notice(player, (uint8_t) kind, text);
+}
 
-    if (profile_is_075()) {
-        legacy_send_notice(player, (uint8_t) kind, fMessage);
+static void deliver_all(server_t* server, uint8_t console, notice_kind_t kind, const char* text)
+{
+    if (console) {
+        console_line(text);
+    }
+    if (!profile_is_075()) {
+        proto10_world_broadcast_notice(server, text);
         return;
     }
-    proto10_world_notice(player, fMessage);
+    legacy_broadcast_notice(server, (uint8_t) kind, text);
 }
 
 void send_server_notice(player_t* player, uint8_t console, const char* message, ...)
 {
-    /* send_message_to_staff logs through here with player == NULL and
-       console == 1: checking the peer first dereferenced NULL and crashed the
-       server on every anti-cheat warning (e.g. building fast) */
-    if (!console && (player == NULL || player->conn == NULL)) {
+    /* console output needs no player; staff messages are logged that way */
+    if (!console && player_unreachable(player)) {
         return;
     }
-    va_list args;
-    va_start(args, message);
-    char fMessage[1024];
-    vsnprintf(fMessage, 1024, message, args);
-    va_end(args);
-    _send(player, console, NOTICE_SYSTEM, fMessage);
+    char    line[NOTICE_TEXT_MAX];
+    va_list ap;
+    va_start(ap, message);
+    render(line, sizeof line, message, ap);
+    va_end(ap);
+    deliver(player, console, NOTICE_SYSTEM, line);
 }
 
 void send_server_notice_kind(player_t* player, notice_kind_t kind, const char* message, ...)
 {
-    if (player == NULL || player->conn == NULL) {
+    if (player_unreachable(player)) {
         return;
     }
-    va_list args;
-    va_start(args, message);
-    char fMessage[1024];
-    vsnprintf(fMessage, 1024, message, args);
-    va_end(args);
-    _send(player, 0, kind, fMessage);
-}
-
-static void _broadcast(server_t* server, uint8_t console, notice_kind_t kind, const char* fMessage)
-{
-    if (console) {
-        LOG_INFO("%s", fMessage);
-        _captured(fMessage);
-    }
-    if (profile_is_075()) {
-        legacy_broadcast_notice(server, (uint8_t) kind, fMessage);
-        return;
-    }
-    proto10_world_broadcast_notice(server, fMessage);
+    char    line[NOTICE_TEXT_MAX];
+    va_list ap;
+    va_start(ap, message);
+    render(line, sizeof line, message, ap);
+    va_end(ap);
+    deliver(player, 0, kind, line);
 }
 
 void broadcast_server_notice(server_t* server, uint8_t console, const char* message, ...)
 {
-    va_list args;
-    va_start(args, message);
-    char fMessage[1024];
-    vsnprintf(fMessage, 1024, message, args);
-    va_end(args);
-    _broadcast(server, console, NOTICE_SYSTEM, fMessage);
+    char    line[NOTICE_TEXT_MAX];
+    va_list ap;
+    va_start(ap, message);
+    render(line, sizeof line, message, ap);
+    va_end(ap);
+    deliver_all(server, console, NOTICE_SYSTEM, line);
 }
 
 void broadcast_server_notice_kind(server_t* server, uint8_t console, notice_kind_t kind, const char* message, ...)
 {
-    va_list args;
-    va_start(args, message);
-    char fMessage[1024];
-    vsnprintf(fMessage, 1024, message, args);
-    va_end(args);
-    _broadcast(server, console, kind, fMessage);
+    char    line[NOTICE_TEXT_MAX];
+    va_list ap;
+    va_start(ap, message);
+    render(line, sizeof line, message, ap);
+    va_end(ap);
+    deliver_all(server, console, kind, line);
 }
 
 void notice_kick(player_t* player, uint32_t reason, conn_close_t how, const char* text, ...)
 {
-    if (player == NULL || player->conn == NULL) {
-        return; /* a bot has no connection to close */
+    if (player_unreachable(player)) {
+        return;
     }
     if (text != NULL && profile_is_075()) {
-        va_list args;
-        va_start(args, text);
-        char words[256];
-        vsnprintf(words, sizeof words, text, args);
-        va_end(args);
-        if (ext075_kick_reason(player, words) && how == CONN_CLOSE) {
+        char    explanation[KICK_TEXT_MAX];
+        va_list ap;
+        va_start(ap, text);
+        render(explanation, sizeof explanation, text, ap);
+        va_end(ap);
+        /* a graceful ENet disconnect would discard the reason packet still in the queue */
+        const int sent = ext075_kick_reason(player, explanation);
+        if (sent && how == CONN_CLOSE) {
             how = CONN_CLOSE_LATER;
         }
     }

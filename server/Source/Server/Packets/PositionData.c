@@ -1,19 +1,78 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #include <Server/Anticheat.h>
+#include <Server/EventLog.h>
 #include <Server/GameApi.h>
-#include <Server/Packets/ReceivePackets.h>
-#include <Server/Legacy/Wire075.h>
-#include <Server/Profile.h>
 #include <Server/Gamemodes/Gamemode.h>
-#include <physics/solid.h>
+#include <Server/Legacy/Wire075.h>
+#include <Server/Packets/ReceivePackets.h>
+#include <Server/Profile.h>
 #include <Server/Server.h>
 #include <Util/Checks/PositionChecks.h>
 #include <Util/Checks/VectorChecks.h>
-#include <Server/EventLog.h>
 #include <Util/Log.h>
+#include <physics/solid.h>
+#include <uthash/uthash.h>
 
-/* A body's position. Refused when it is not finite, when it is too far from
-   where the server has it (a 1.0 client is sent a correction, a 0.75 one its
-   own position back) and when it is inside the ground. */
+/* Moves further than this between two reports (in map cells) are treated as
+ * a glitch or a teleport attempt and discarded. */
+#define MAX_REPORT_JUMP 6
+
+/* True when the stored position lies inside rock: the voxel it occupies and
+ * the two beneath it are all solid. A new report is refused from there. */
+static int _buried(server_t* server, const vector3f_t* at)
+{
+    float depth = at->z;
+    if (depth <= 0 || depth > (float) (server->s_map.map.size_z - 2)) {
+        return 0;
+    }
+    uint16_t col_x = (uint16_t) at->x, col_y = (uint16_t) at->y, layer = (uint16_t) depth;
+
+    for (int below = 0; below < 3; below++) {
+        if (!map_solid(&server->s_map.map, col_x, col_y, layer + below)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Players that can push this one around: alive, in play and on a real team. */
+static int _is_obstacle(const player_t* self, const player_t* candidate)
+{
+    if (candidate == self || !candidate->alive || candidate->state != STATE_READY) {
+        return 0;
+    }
+    return candidate->team == TEAM_A || candidate->team == TEAM_B;
+}
+
+/* 1.0 only: bend the reported x,y so that it does not end up inside another
+ * body, keeping players solid with respect to each other. */
+static void _clip_against_players(server_t* server, player_t* player, vector3f_t* pos)
+{
+    const vector3f_t from = player->movement.position;
+    const float      reach = GAME_SOLID_DIST_REPORT;
+    player_t *       other, *tmp;
+
+    HASH_ITER(hh, server->players, other, tmp)
+    {
+        if (!_is_obstacle(player, other)) {
+            continue;
+        }
+        const vector3f_t there = other->movement.position;
+        if (game_solid_height(from.z, there.z)) {
+            float gap_x = from.x - there.x;
+            float gap_y = from.y - there.y;
+            /* already inside each other: the way out must stay open */
+            if (!(gap_x * gap_x + gap_y * gap_y < reach * reach)) {
+                float order = (player->id < other->id) ? 1.0f : -1.0f;
+                if (game_solid_clip(from.x, from.y, &pos->x, &pos->y, there.x, there.y, reach, 0.0f, order)) {
+                    evt_log(player, "proto10", "solid_players_clipped other=%d", (int) other->id);
+                }
+            }
+        }
+    }
+}
+
 void game_player_move(server_t* server, player_t* player, vector3f_t position)
 {
     if (!valid_vec3f(position)) {
@@ -21,73 +80,39 @@ void game_player_move(server_t* server, player_t* player, vector3f_t position)
         return;
     }
 
-    /* too far from where the server has it: ignored, and the 1.0 bridge
-       answers with a correction (Proto10/Bridge.c _apply_own_entity) */
-    if (distance_in_3d(player->movement.position, position) >= 6) {
-        /* a 0.75 client is told where the server has it (a /tp too) */
+    vector3f_t* known = &player->movement.position;
+
+    if (distance_in_3d(*known, position) >= MAX_REPORT_JUMP) {
+        /* unbelievable: only the old protocol gets the position pushed back */
         if (profile_is_075()) {
-            legacy_send_position(
-                player, player->movement.position.x, player->movement.position.y, player->movement.position.z);
+            legacy_send_position(player, known->x, known->y, known->z);
         }
         return;
     }
 
-    if (player->movement.position.z > 0) {
-        uint16_t x = player->movement.position.x;
-        uint16_t y = player->movement.position.y;
-        uint16_t z = player->movement.position.z;
-
-        if (z <= server->s_map.map.size_z - 2 && map_solid(&server->s_map.map, x, y, z) &&
-            map_solid(&server->s_map.map, x, y, z + 1) && map_solid(&server->s_map.map, x, y, z + 2))
-        {
-            return;
-        }
+    if (_buried(server, known)) {
+        return;
     }
 
-    /* solid players (common/physics/solid.h): a report that walks into a
-       living body is slid along it, so the 1.0 bridge sends the client a
-       correction. The client stops at GAME_SOLID_DIST by its own prediction;
-       it sees the others a little late, so only a deeper overlap is refused
-       here (GAME_SOLID_DIST_REPORT) and an honest client is never corrected */
-    if (!profile_is_075() && player->alive && (gamemode_player_rules(server, player) & GM_RULE_SOLID_PLAYERS)) {
-        player_t *other, *tmp;
-        HASH_ITER(hh, server->players, other, tmp)
-        {
-            if (other == player || !other->alive || other->state != STATE_READY ||
-                (other->team != TEAM_A && other->team != TEAM_B) ||
-                !game_solid_height(player->movement.position.z, other->movement.position.z)) {
-                continue;
-            }
-            /* already inside (a spawn, a reset): the physics eases it out, a
-               report is never refused for it */
-            float odx = player->movement.position.x - other->movement.position.x;
-            float ody = player->movement.position.y - other->movement.position.y;
-            if (odx * odx + ody * ody < GAME_SOLID_DIST_REPORT * GAME_SOLID_DIST_REPORT) {
-                continue;
-            }
-            if (game_solid_clip(player->movement.position.x, player->movement.position.y, &position.x, &position.y,
-                                other->movement.position.x, other->movement.position.y, GAME_SOLID_DIST_REPORT, 0.0f,
-                                player->id < other->id ? 1.0f : -1.0f)) {
-                evt_log(player, "proto10", "solid_players_clipped other=%d", (int) other->id);
-            }
-        }
+    int collide = !profile_is_075() && player->alive
+               && (gamemode_player_rules(server, player) & GM_RULE_SOLID_PLAYERS);
+    if (collide) {
+        _clip_against_players(server, player, &position);
     }
 
-    player->movement.prev_position = player->movement.position;
-    player->movement.position.x    = position.x;
-    player->movement.position.y    = position.y;
-    player->movement.position.z    = position.z;
+    player->movement.prev_position = *known;
+    *known                         = position;
 
     if (valid_player_pos(server, player, position.x, position.y, position.z)) {
-        player->movement.prev_legit_pos = player->movement.position;
+        player->movement.prev_legit_pos = *known;
     }
 }
 
-/* PositionData (0): three floats */
 void receive_position_data(server_t* server, player_t* player, stream_t* data)
 {
-    float x = stream_read_f(data);
-    float y = stream_read_f(data);
-    float z = stream_read_f(data);
-    game_player_move(server, player, (vector3f_t) {x, y, z});
+    vector3f_t reported = {0};
+    reported.x          = stream_read_f(data);
+    reported.y          = stream_read_f(data);
+    reported.z          = stream_read_f(data);
+    game_player_move(server, player, reported);
 }

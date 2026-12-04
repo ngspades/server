@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     A bot's decision, a few times a second (_bot_think), and what follows it
     every tick (_bot_after_think).

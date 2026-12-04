@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Plant the Bomb: Counter-Strike's bomb defusal on the arena's maps (Ptb.h).
  * The rounds borrow the arena's gates, spawn points and countdown leash

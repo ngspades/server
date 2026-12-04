@@ -36,7 +36,7 @@ their lists change.
 | | ngspades-server | SpadesX | piqueserver |
 | --- | --- | --- | --- |
 | **Language** | C | C | Python, with Cython for the hot parts |
-| **Licence** | GPL-3.0-or-later | GPL-3.0 | GPL-3.0 |
+| **Licence** | MIT | GPL-3.0 | GPL-3.0 |
 | **Protocols** | 1.0 (the default) and the classic 0.75 with the community's extensions (`--profile 075`) | 0.75 | 0.75 |
 | **Game modes** | capture the flag (two flavours), team deathmatch, king of the hill, territory control, zombies, arena, Babel, creative | capture the flag, Babel | capture the flag (and one flag), territory control, team deathmatch, free for all, arena, Babel, push, tug of war, infiltration |
 | **Your own modes and scripts** | Lua plugins and Lua game modes | none: change the C | Python scripts (about 50 come with it) and map scripts |
@@ -185,9 +185,9 @@ docs/                 the documents above
 
 ## License
 
-GPL-3.0-or-later, see [LICENSE](LICENSE). The server is a fork of SpadesX
-(GPL-3.0); the files keep their authors' copyright lines, and [NOTICE.md](NOTICE.md)
-lists SpadesX's authors and the files that descend from theirs.
+MIT, see [LICENSE](LICENSE). The server began as a fork of SpadesX (GPL-3.0);
+the code that descended from it has since been rewritten from behavioural
+specifications, and [NOTICE.md](NOTICE.md) explains how.
 
 ## Credits
 

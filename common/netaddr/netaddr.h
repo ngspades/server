@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	IPv4 and IPv6 over ENet, shared by the client (its connection, the
 	server list's pings, the listen server's port probe) and the server (the

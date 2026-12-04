@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     Server side AI bots.
 
@@ -283,7 +283,7 @@ player_t* bot_create(server_t* server, uint8_t team)
         return NULL;
     }
 
-    player_t*  bot     = spadesx_calloc(1, sizeof(player_t));
+    player_t*  bot     = ng_calloc(1, sizeof(player_t));
     vector3f_t empty   = {0, 0, 0};
     vector3f_t forward = {1, 0, 0};
     vector3f_t height  = {0, 0, 1};

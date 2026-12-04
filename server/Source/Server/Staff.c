@@ -1,3 +1,7 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+#include <Server/Staff.h>
+
 #include <Server/Commands/Commands.h>
 #include <Server/Structs/ServerStruct.h>
 #include <Util/Checks/PlayerChecks.h>
@@ -5,31 +9,28 @@
 #include <stdarg.h>
 #include <stdio.h>
 
+/* Any role bit except bit 0 ("trusted") makes a player staff. */
 uint8_t is_staff(server_t* server, player_t* player)
 {
-    (void) server;
-    if (player_has_permission(server, player, 0, 4294967294)) {
-        return 1;
-    }
-    return 0;
+    return player_has_permission(server, player, 0, 0xFFFFFFFEu) ? 1 : 0;
 }
 
 void send_message_to_staff(server_t* server, const char* format, ...)
 {
+    char    text[1024];
     va_list args;
     va_start(args, format);
-    char fMessage[1024];
-    vsnprintf(fMessage, 1024, format, args);
+    vsnprintf(text, sizeof text, format, args);
     va_end(args);
 
-    player_t* null_player = NULL;
-    send_server_notice(null_player, 1, fMessage);
+    /* a NULL player only logs the message */
+    send_server_notice(NULL, 1, text);
 
-    player_t *connected_player, *tmp;
-    HASH_ITER(hh, server->players, connected_player, tmp)
+    player_t *p, *tmp;
+    HASH_ITER(hh, server->players, p, tmp)
     {
-        if (is_past_join_screen(connected_player) && is_staff(server, connected_player)) {
-            send_server_notice(connected_player, 0, fMessage);
+        if (is_past_join_screen(p) && is_staff(server, p)) {
+            send_server_notice(p, 0, text);
         }
     }
 }

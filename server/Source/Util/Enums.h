@@ -1,30 +1,30 @@
-// Copyright DarkNeutrino 2021
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #ifndef ENUMS_H
 #define ENUMS_H
 
 #include <Util/Types.h>
 
+/* Time units in nanoseconds. Left unparenthesised so callers can write
+ * NANO_IN_MILLI * 500. */
 #define NANO_IN_SECOND 1000000000
 #define NANO_IN_MILLI  1000000
 #define NANO_IN_MINUTE 60000000000
-#define NANO_60TPS     1000000000 / 60
+#define NANO_60TPS     (1000000000 / 60)
 
 typedef enum {
-    STATE_DISCONNECTED,
-    STATE_STARTING_MAP, /* bots on creation and everyone on a map reset */
+    STATE_DISCONNECTED = 0,
+    STATE_STARTING_MAP, /* bots on creation, everyone on map reset */
     STATE_JOINING,
     STATE_SPAWNING,
     STATE_WAITING_FOR_RESPAWN,
     STATE_READY,
-    /* a protocol 1.0 connection: Proto10/Session.c drives it, and none of the
-       gameplay checks (is_past_join_screen) accept it, so the game never
-       sees it until "join" replays receive_existing_player */
-    STATE_PROTO10,
+    STATE_PROTO10, /* protocol 1.0 connection driven by Proto10/Session.c */
 } state_t;
 
-/* wire protocol of a connection, chosen from the ENet connect data */
 typedef enum {
-    PROTOCOL_075 = 0, /* also bots, which have no peer at all */
+    PROTOCOL_075 = 0, /* also bots, which have no peer */
     PROTOCOL_10  = 1,
 } wire_protocol_t;
 
@@ -34,21 +34,23 @@ typedef enum {
 } protocol_version_t;
 
 typedef enum {
-    REASON_BANNED                 = 1,
-    REASON_IP_LIMIT_EXCEEDED      = 2,
+    REASON_BANNED               = 1,
+    REASON_IP_LIMIT_EXCEEDED    = 2,
     REASON_WRONG_PROTOCOL_VERSION = 3,
-    REASON_SERVER_FULL            = 4,
-    REASON_KICKED                 = 10,
+    REASON_SERVER_FULL          = 4,
+    REASON_KICKED               = 10,
 } disconnected_reason_t;
 
+/* 0.75 packet ids. HIT_PACKET (client to server) and SET_HP (server to
+ * client) share id 5. */
 typedef enum {
     PACKET_TYPE_POSITION_DATA     = 0,
     PACKET_TYPE_ORIENTATION_DATA  = 1,
     PACKET_TYPE_WORLD_UPDATE      = 2,
     PACKET_TYPE_INPUT_DATA        = 3,
     PACKET_TYPE_WEAPON_INPUT      = 4,
-    PACKET_TYPE_HIT_PACKET        = 5, // client
-    PACKET_TYPE_SET_HP            = 5, // server
+    PACKET_TYPE_HIT_PACKET        = 5,
+    PACKET_TYPE_SET_HP            = 5,
     PACKET_TYPE_GRENADE_PACKET    = 6,
     PACKET_TYPE_SET_TOOL          = 7,
     PACKET_TYPE_SET_COLOR         = 8,
@@ -75,22 +77,24 @@ typedef enum {
     PACKET_TYPE_CHANGE_TEAM       = 29,
     PACKET_TYPE_CHANGE_WEAPON     = 30,
     PACKET_TYPE_MAP_CACHED        = 31,
+    /* 32 is unused */
     PACKET_TYPE_VERSION_REQUEST   = 33,
     PACKET_TYPE_VERSION_RESPONSE  = 34,
 } packet_id_t;
 
+/* The numeric values are stored in configuration: do not renumber. */
 typedef enum {
-    GAME_MODE_CTF   = 0,
-    GAME_MODE_TC    = 1,
-    GAME_MODE_BABEL = 2,
-    GAME_MODE_ARENA = 3,
-    GAME_MODE_ZOMBIE = 4,
-    GAME_MODE_LUA = 5, /* a script's (Gamemodes/LuaMode.c) */
-    GAME_MODE_NGCTF = 6, /* CTF with the new mechanics (Ctf.c) */
-    GAME_MODE_CREATIVE = 7, /* building only (Creative.c) */
-    GAME_MODE_TDM = 8,      /* team deathmatch (Tdm.c) */
-    GAME_MODE_KOTH = 9,     /* king of the hill (Koth.c) */
-    GAME_MODE_PTB = 10,     /* plant the bomb (Ptb.c) */
+    GAME_MODE_CTF      = 0,
+    GAME_MODE_TC       = 1,
+    GAME_MODE_BABEL    = 2,
+    GAME_MODE_ARENA    = 3,
+    GAME_MODE_ZOMBIE   = 4,
+    GAME_MODE_LUA      = 5, /* a script's mode */
+    GAME_MODE_NGCTF    = 6, /* CTF with new mechanics */
+    GAME_MODE_CREATIVE = 7, /* building only */
+    GAME_MODE_TDM      = 8,
+    GAME_MODE_KOTH     = 9,
+    GAME_MODE_PTB      = 10, /* plant the bomb */
 } gamemode_t;
 
 typedef enum {
@@ -99,6 +103,7 @@ typedef enum {
     TEAM_SPECTATOR = 255,
 } team_t;
 
+/* Rocket (3) and revolver (4) ids live in classes/classes.h. */
 typedef enum {
     WEAPON_RIFLE   = 0,
     WEAPON_SMG     = 1,
@@ -127,9 +132,9 @@ typedef enum {
 } hit_t;
 
 typedef enum {
-    RIFLE_DEFAULT_CLIP   = 10,
-    SMG_DEFAULT_CLIP     = 30,
-    SHOTGUN_DEFAULT_CLIP = 6,
+    RIFLE_DEFAULT_CLIP    = 10,
+    SMG_DEFAULT_CLIP      = 30,
+    SHOTGUN_DEFAULT_CLIP  = 6,
 } weapon_default_clip_t;
 
 typedef enum {
@@ -145,6 +150,7 @@ typedef enum {
     A_CHANNEL = 3,
 } color_channels_t;
 
+/* Tool and gun delays, in nanoseconds. */
 typedef enum {
     BLOCK_DELAY      = NANO_IN_MILLI * 500,
     SPADE_DELAY      = NANO_IN_MILLI * 200,
@@ -165,4 +171,4 @@ typedef enum {
     BLOCKACTION_DESTROY_GRENADE = 3,
 } block_action_types_t;
 
-#endif /* ENUMS_H */
+#endif

@@ -1,128 +1,112 @@
-#include "Util/Checks/PositionChecks.h"
-#include <Server/MapStore.h>
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 
 #include <Server/Classes.h>
+#include <Server/MapStore.h>
 #include <Server/Staff.h>
-#include <Server/Structs/CommandStruct.h>
-#include <Server/Structs/PlayerStruct.h>
 #include <Util/Checks/BlockChecks.h>
+#include <Util/Checks/PositionChecks.h>
 #include <Util/Checks/TimeChecks.h>
 #include <Util/Enums.h>
 #include <Util/Weapon.h>
 #include <classes/classes.h>
-#include <Util/Log.h>
-#include <stdint.h>
 
-/* the slack every delay check grants a client whose packets arrive a little
-   closer together than the rule allows */
-#define MICRO_ALLOWANCE NANO_IN_MILLI * 5
+/* client packets can show up a few milliseconds ahead of schedule */
+#define EARLY_SLACK (NANO_IN_MILLI * 5)
+
+/* the bottom two layers of the map can never take a block */
+#define UNBUILDABLE_FLOOR_LAYERS 2
 
 uint8_t is_block_placable(server_t* server, vector3i_t pos)
 {
-    /* the map's last two layers are the water's, where nothing is built */
-    if (pos.z >= server->s_map.map.size_z - 2) {
+    if (pos.z + UNBUILDABLE_FLOOR_LAYERS >= server->s_map.map.size_z) {
         return 0;
     }
-
-    /* a block needs something to hold it: any of the six neighbours will do */
-    static const vector3i_t neighbours[6] = {{0, 0, -1}, {0, -1, 0}, {0, 1, 0}, {-1, 0, 0}, {1, 0, 0}, {0, 0, 1}};
-    for (int i = 0; i < 6; i++) {
-        int x = pos.x + neighbours[i].x;
-        int y = pos.y + neighbours[i].y;
-        int z = pos.z + neighbours[i].z;
-        if (valid_pos_3i(server, x, y, z) && map_solid(&server->s_map.map, x, y, z)) {
-            return 1;
+    /* a block needs a solid face-neighbour to hang on */
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int step = -1; step <= 1; step += 2) {
+            int probe[3] = {pos.x, pos.y, pos.z};
+            probe[axis] += step;
+            if (valid_pos_3i(server, probe[0], probe[1], probe[2]) &&
+                map_solid(&server->s_map.map, probe[0], probe[1], probe[2])) {
+                return 1;
+            }
         }
     }
     return 0;
 }
 
-/* how long a gun must rest between two blocks it destroys, 0 for a weapon
-   that breaks no block */
-static uint64_t _block_gun_delay(player_t* player, uint8_t weapon)
+/* minimum gap between two shots of whatever the player holds; 0 = no limit */
+static uint64_t shot_gap(player_t* player)
 {
-    switch (weapon) {
-        case WEAPON_RIFLE:
-            return weapon_is_sniper(player) ? NANO_IN_MILLI * GAME_SNIPER_DELAY_MS : RIFLE_DELAY;
-        case WEAPON_SMG:
-            return SMG_DELAY;
-        case WEAPON_SHOTGUN:
-            return SHOTGUN_DELAY;
-        default:
-            return 0;
+    uint64_t gap = 0;
+    if (player->weapon == WEAPON_SHOTGUN) {
+        gap = SHOTGUN_DELAY;
+    } else if (player->weapon == WEAPON_SMG) {
+        gap = SMG_DELAY;
+    } else if (player->weapon == WEAPON_RIFLE) {
+        gap = weapon_is_sniper(player) ? (uint64_t) NANO_IN_MILLI * GAME_SNIPER_DELAY_MS : RIFLE_DELAY;
     }
+    return gap;
 }
 
-/* A gun that destroys a block and switches tools in the same breath is one
-   of the two ways a client gets round the gun's own rate check: the tool is
-   no longer the gun when that check runs. */
-static uint8_t _destroyed_with_gun_too_fast(player_t* player, uint64_t time_now)
+/* what one kind of block action is measured against */
+typedef struct {
+    uint64_t  gap;      /* required spacing between two such actions */
+    uint64_t* own;      /* clock of this kind of action (gets refreshed) */
+    uint64_t  rival_a;  /* clocks of the two other kinds */
+    uint64_t  rival_b;
+} action_clocks_t;
+
+static int clocks_for(server_t* server, player_t* player, uint8_t kind, action_clocks_t* out)
 {
-    uint64_t delay = _block_gun_delay(player, player->weapon);
-    if (delay == 0) {
-        return 0;
-    }
-    uint64_t since_last_shot = player->timers.since_last_block_dest_with_gun;
-
-    return !diff_is_older_then_dont_update(time_now, since_last_shot, delay - MICRO_ALLOWANCE);
-}
-
-/* Whether the timers allow the action. The action's own timer comes first and
-   is the one the check updates, the other two are only read: the order is the
-   one the checks have always had, and a refused action leaves the timers as
-   they were. */
-static uint8_t _action_delay_ok(server_t* server, player_t* player, uint64_t time_now, uint8_t action_type)
-{
-    uint64_t  delay;
-    uint64_t* own;
-    uint64_t* other[2];
-
-    switch (action_type) {
+    switch (kind) {
         case BLOCKACTION_BUILD:
-            delay    = BLOCK_DELAY;
-            own      = &player->timers.since_last_block_plac;
-            other[0] = &player->timers.since_last_block_dest;
-            other[1] = &player->timers.since_last_3block_dest;
-            break;
+            *out = (action_clocks_t){BLOCK_DELAY,
+                                     &player->timers.since_last_block_plac,
+                                     player->timers.since_last_block_dest,
+                                     player->timers.since_last_3block_dest};
+            return 1;
         case BLOCKACTION_DESTROY_ONE:
-            delay    = SPADE_DELAY;
-            own      = &player->timers.since_last_block_dest;
-            other[0] = &player->timers.since_last_3block_dest;
-            other[1] = &player->timers.since_last_block_plac;
-            break;
+            *out = (action_clocks_t){SPADE_DELAY,
+                                     &player->timers.since_last_block_dest,
+                                     player->timers.since_last_3block_dest,
+                                     player->timers.since_last_block_plac};
+            return 1;
         case BLOCKACTION_DESTROY_THREE:
-            /* the class's pace (the Miner's is quicker), THREEBLOCK_DELAY
-               without classes */
-            delay    = classes_dig_delay(server, player);
-            own      = &player->timers.since_last_3block_dest;
-            other[0] = &player->timers.since_last_block_dest;
-            other[1] = &player->timers.since_last_block_plac;
-            break;
+            *out = (action_clocks_t){classes_dig_delay(server, player),
+                                     &player->timers.since_last_3block_dest,
+                                     player->timers.since_last_block_dest,
+                                     player->timers.since_last_block_plac};
+            return 1;
         default:
             return 0;
     }
-
-    uint64_t limit = delay - MICRO_ALLOWANCE;
-    return diff_is_older_then(time_now, own, limit) && diff_is_older_then_dont_update(time_now, *other[0], limit) &&
-           diff_is_older_then_dont_update(time_now, *other[1], limit);
 }
 
-uint8_t block_action_delay_check(server_t* server,
-                                 player_t* player,
-                                 uint64_t  time_now,
-                                 uint8_t   action_type,
-                                 uint8_t   ignore_weapon)
+uint8_t block_action_delay_check(
+    server_t* server, player_t* player, uint64_t time_now, uint8_t action_type, uint8_t ignore_weapon)
 {
-    if (ignore_weapon == 0 && _destroyed_with_gun_too_fast(player, time_now)) {
-        send_message_to_staff(server,
-                              "Player %s (#%hhu) tried to switch tools and destroy blocks faster then allowed",
-                              player->name,
-                              player->id);
-        return 0;
+    if (!ignore_weapon) {
+        uint64_t gap = shot_gap(player);
+        if (gap != 0 &&
+            !diff_is_older_then_dont_update(time_now, player->timers.since_last_block_dest_with_gun, gap - EARLY_SLACK)) {
+            send_message_to_staff(server,
+                                  "Player %s (#%hhu) tried to switch tools and destroy blocks faster then allowed",
+                                  player->name,
+                                  player->id);
+            return 0;
+        }
     }
 
-    if (_action_delay_ok(server, player, time_now, action_type)) {
-        return 1;
+    action_clocks_t c;
+    if (clocks_for(server, player, action_type, &c)) {
+        uint64_t threshold = c.gap - EARLY_SLACK;
+        if (diff_is_older_then(time_now, c.own, threshold) &&
+            diff_is_older_then_dont_update(time_now, c.rival_a, threshold) &&
+            diff_is_older_then_dont_update(time_now, c.rival_b, threshold)) {
+            return 1;
+        }
     }
 
     send_message_to_staff(server, "Player %s (#%hhu) probably has speed destroy hack", player->name, player->id);

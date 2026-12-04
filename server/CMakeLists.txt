@@ -7,8 +7,8 @@ if(POLICY CMP0156)
     cmake_policy(SET CMP0156 NEW)
 endif()
 
-# SpadesX
-project(SpadesX LANGUAGES C CXX)
+# the game server
+project(ngserver LANGUAGES C CXX)
 
 # the browser's server (a Web Worker): before any target, so
 # every object (ngmap's too) is built with its -pthread; no socket, no
@@ -218,12 +218,12 @@ if(SERVER_SWITCH_HOST)
     # builds, and a console build only has to run
     add_compile_options(-Wno-error)
     # linked into the game, whose own main it is not (Main.c: sd_server_main)
-    add_library(SpadesX STATIC "")
+    add_library(ngserver STATIC "")
 else()
-    add_executable(SpadesX "")
+    add_executable(ngserver "")
 endif()
 
-target_link_libraries(SpadesX
+target_link_libraries(ngserver
     PRIVATE
         Server
         Util
@@ -239,28 +239,28 @@ target_link_libraries(SpadesX
         ${SERVER_NET_LIBS}
 )
 if(EMSCRIPTEN)
-    target_link_options(SpadesX PRIVATE ${SERVER_WEB_LINK_OPTIONS})
-    set_property(TARGET SpadesX APPEND PROPERTY LINK_DEPENDS
+    target_link_options(ngserver PRIVATE ${SERVER_WEB_LINK_OPTIONS})
+    set_property(TARGET ngserver APPEND PROPERTY LINK_DEPENDS
                  ${CMAKE_CURRENT_SOURCE_DIR}/web/pre.js ${CMAKE_CURRENT_SOURCE_DIR}/web/worker_lib.js)
 endif()
 
 if(JSONC_FOUND)
-    target_include_directories(SpadesX PRIVATE ${JSONC_INCLUDE_DIRS})
-    target_link_directories(SpadesX PRIVATE ${JSONC_LIBRARY_DIRS})
+    target_include_directories(ngserver PRIVATE ${JSONC_INCLUDE_DIRS})
+    target_link_directories(ngserver PRIVATE ${JSONC_LIBRARY_DIRS})
 endif()
 
 add_subdirectory(Source)
 
-# the target keeps the SpadesX name of the fork; the binary is the game's
+# the target is called ngserver; the binary is the game's
 # (common/game.cmake)
-set_target_properties(SpadesX PROPERTIES OUTPUT_NAME "${GAME_SERVER_BINARY}")
+set_target_properties(ngserver PROPERTIES OUTPUT_NAME "${GAME_SERVER_BINARY}")
 if(EMSCRIPTEN)
     # the page starts it as server.js (the client's workerbridge.js)
-    set_target_properties(SpadesX PROPERTIES OUTPUT_NAME server SUFFIX ".js")
+    set_target_properties(ngserver PROPERTIES OUTPUT_NAME server SUFFIX ".js")
 endif()
 
 if(NOT SERVER_SWITCH_HOST)
-set_target_properties(SpadesX Util Server
+set_target_properties(ngserver Util Server
   PROPERTIES
     INTERPROCEDURAL_OPTIMIZATION true
 )

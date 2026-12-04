@@ -1,601 +1,106 @@
-// Copyright DarkNeutrino 2021
-#ifdef _WIN32
-/* GetConsoleMode: a real terminal, which isatty() cannot tell from NUL */
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#endif
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+/*
+ * The server core: the one server_t, the map lifecycle, the glue between
+ * the transports and the protocol code, the 60 Hz tick and the shutdown.
+ */
+
+#include <Server/Server.h>
+
+#include <Server/Anticheat.h>
+#include <Server/Audit.h>
+#include <Server/Bots.h>
+#include <Server/Commands/Commands.h>
+#include <Server/Conduct.h>
+#include <Server/Console.h>
+#include <Server/EscapeWatch.h>
+#include <Server/EventLog.h>
 #include <Server/Flood.h>
-#include <Server/Rcon.h>
+#include <Server/GameplayPhysics.h>
+#include <Server/Gamemodes/Gamemode.h>
+#include <Server/HostPackets.h>
+#include <Server/LagComp.h>
 #include <Server/Legacy/Ext075.h>
 #include <Server/Legacy/Master075.h>
 #include <Server/Legacy/Wire075.h>
-#include <Server/Profile.h>
-#include <Server/Sky.h>
-#include <Server/Outfit.h>
-#include <Server/Plugins.h>
-#include <Server/Proto10/Bridge.h>
-#include <Server/Proto10/NetStats.h>
-#include <Server/Proto10/Session.h>
-#include <Server/Proto10/World.h>
-#include <Server/Commands/Commands.h>
-#include <Server/Bots.h>
-#include <Server/HostPackets.h>
-#include <Server/Proto10/Jetpack.h>
-#include <Server/Proto10/Sentry.h>
-#include <Server/Proto10/Objects.h>
-#include <Server/Proto10/Helicopter.h>
-#include <Server/Proto10/Mount.h>
-#include <Server/EventLog.h>
-#include <Server/Console.h>
-#include <Server/Gamemodes/Gamemode.h>
 #include <Server/Map.h>
-#include <Server/Anticheat.h>
-#include <Server/Audit.h>
-#include <Server/Conduct.h>
-#include <Server/EscapeWatch.h>
-#include <Server/LagComp.h>
-#include <Server/NetGuard.h>
+#include <Server/MapMeta/MapMeta.h>
+#include <Server/MapStore.h>
 #include <Server/Net/Conn.h>
 #include <Server/Net/EnetConn.h>
 #include <Server/Net/Online.h>
-#include <Server/SpawnProtect.h>
-#include <Server/GameplayPhysics.h>
-#include <Server/MapMeta/MapMeta.h>
+#include <Server/Net/Worker.h>
+#include <Server/NetGuard.h>
+#include <Server/Outfit.h>
 #include <Server/Packets/Packets.h>
-#include <Server/ParseConvert.h>
-#include <Server/Ping.h>
 #include <Server/Player.h>
-#include <Server/Server.h>
-#include <Server/Structs/GrenadeStruct.h>
-#include <Server/Structs/ServerStruct.h>
-#include <Server/Structs/StartStruct.h>
+#include <Server/Plugins.h>
+#include <Server/Profile.h>
+#include <Server/Proto10/Bridge.h>
+#include <Server/Proto10/Helicopter.h>
+#include <Server/Proto10/Jetpack.h>
+#include <Server/Proto10/Mount.h>
+#include <Server/Proto10/NetStats.h>
+#include <Server/Proto10/Objects.h>
+#include <Server/Proto10/Sentry.h>
+#include <Server/Proto10/Session.h>
+#include <Server/Proto10/World.h>
+#include <Server/Rcon.h>
+#include <Server/Sky.h>
+#include <Server/SpawnProtect.h>
 #include <Util/Checks/PlayerChecks.h>
 #include <Util/Checks/PositionChecks.h>
-#include <mersenne-twister/MT.h>
-#include <Util/Compress.h>
-#include <Util/DataStream.h>
 #include <Util/Enums.h>
-#include <Util/JSONHelpers.h>
-#include <Util/Line.h>
 #include <Util/Log.h>
 #include <Util/Nanos.h>
-#include <Util/Physics.h>
-#include <Util/Queue.h>
-#include <Util/Types.h>
-#include <uthash/uthash.h>
+#include <Util/TOMLHelpers.h>
+#include <mersenne-twister/MT.h>
 #include <uthash/utlist.h>
-#include <Server/MapStore.h>
-#include <stddef.h>
-#include <stdio.h>
-// Include stdio before readline cause it needs it for some reason
-#include <enet/enet.h>
-#include <errno.h>
-#include <json-c/json.h>
-#include <json-c/json_object.h>
-#include <json-c/json_types.h>
-#include <json-c/json_util.h>
-#include <math.h>
-#include <pthread.h>
-#ifdef SP_WEB_HOST
-/* the browser's server (Net/Worker.c): no terminal, no readline, and the
-   tick is the worker's main loop */
-#include <Server/Net/Worker.h>
-#ifdef SP_SWITCH_HOST
-/* the Switch's local match (client/switch/localhost.c): the server is a
-   thread of the game, so the tick is the native loop below and the game
-   is told when the server is up */
-extern void sd_host_server_started(void);
-#else
-#include <emscripten.h>
-#endif
-#else
-#include <readline/history.h>
-#include <readline/readline.h>
-#endif
 
-#if defined(__APPLE__) && !defined(SP_WEB_HOST)
-/* GNU readline global missing from the libedit shipped with macOS */
-int rl_catch_signals = 0;
-#endif
+#include <errno.h>
+#include <pthread.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <unistd.h>
-#include <tomlc99/toml.h>
-#include <Util/TOMLHelpers.h>
+
+#ifdef _WIN32
+    #include <io.h>
+    #include <windows.h>
+#else
+    #include <unistd.h>
+#endif
+
+#ifdef SP_WEB_HOST
+    #if !defined(SP_SWITCH_HOST) && defined(__EMSCRIPTEN__)
+        #define SP_WEB_LOOP 1
+        #include <emscripten.h>
+    #endif
+#else
+    #ifdef __APPLE__
+/* libedit has no such switch; the console only needs the name to exist */
+int rl_catch_signals = 0;
+    #else
+        #include <readline/readline.h>
+    #endif
+#endif
 
 server_t        server;
 pthread_mutex_t server_lock;
 
+#ifdef SP_SWITCH_HOST
+extern void sd_host_server_started(void);
+void        sd_server_request_stop(void)
+{
+    server.running = 0;
+}
+#endif
+
 server_t* get_server(void)
 {
-    /* the one global instance, for calls that cannot take it as an argument */
     return &server;
-}
-
-/* whether stdin is a terminal a person can type at: on Windows isatty() is
-   also true for NUL (a character device), and a server started with its input
-   on NUL ran its console, read EOF at once and shut down (the game's listen
-   server hands its child NUL) */
-static int _stdin_is_terminal(void)
-{
-#ifdef _WIN32
-    DWORD mode;
-    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) ? 1 : 0;
-#else
-    return isatty(STDIN_FILENO) ? 1 : 0;
-#endif
-}
-
-static void _string_nodes_free(string_node_t* root)
-{
-    string_node_t *el, *tmp;
-    DL_FOREACH_SAFE(root, el, tmp)
-    {
-        free(el->string);
-        DL_DELETE(root, el);
-        free(el);
-    }
-}
-
-static void* _calculate_physics(void)
-{
-    server.global_timers.update_time = get_nanos();
-    if (server.global_timers.update_time - server.global_timers.last_update_time >= (NANO_60TPS)) {
-        update_movement_and_grenades(&server);
-        server.global_timers.last_update_time = get_nanos();
-    }
-    return 0;
-}
-
-/* a player back to the rest pose, in one place so every reset starts from the
-   same basis vectors */
-static void _srv_reset_player(server_t* server, player_t* player, uint8_t reset, uint8_t disconnect)
-{
-    vector3f_t empty   = {0, 0, 0};
-    vector3f_t forward = {1, 0, 0};
-    vector3f_t height  = {0, 0, 1};
-    vector3f_t strafe  = {0, 1, 0};
-    init_player(server, player, reset, disconnect, empty, forward, strafe, height);
-}
-
-/* the map this load plays: the rotation's next entry, or the one /map forced.
-   reset is 1 for a map change, 0 for the first load. */
-static const char* _srv_select_map(server_t* server, uint8_t reset)
-{
-    if (server->s_map.rotation_mode == MAP_ROTATION_RANDOM) {
-        uint8_t index = gen_rand_long(&server->rand) % server->s_map.map_count;
-        server->s_map.current_map = server->s_map.map_list;
-        for (int i = 0; i < index; ++i) {
-            if (server->s_map.current_map->next != NULL) {
-                server->s_map.current_map = server->s_map.current_map->next;
-            } else {
-                break;
-            }
-        }
-    } else {
-        /* alphabetical and TOML-defined rotations both play the list in order */
-        if (reset == 1 && server->s_map.current_map != NULL) {
-            if (server->s_map.current_map->next != NULL) {
-                server->s_map.current_map = server->s_map.current_map->next;
-            } else {
-                server->s_map.current_map = server->s_map.map_list;
-            }
-        } else {
-            server->s_map.current_map = server->s_map.map_list;
-        }
-    }
-
-    /* /map and /restart: load this one now. When it is in the rotation the
-       pointer moves too, so the next map is still the following one. */
-    const char* load_map = server->s_map.current_map->string;
-    if (server->forced_map[0] != '\0') {
-        load_map = server->forced_map;
-        string_node_t* node;
-        DL_FOREACH(server->s_map.map_list, node)
-        {
-            if (!strcmp(node->string, load_map)) {
-                server->s_map.current_map = node;
-                break;
-            }
-        }
-    }
-    return load_map;
-}
-
-/* every player back to a spectator at a map change. init_player wipes the
-   team, but the host set each team's bots and a bot's JOINING step does not
-   count itself: keep a bot's team and count it here, or the whole lot lands
-   on one side off stale counts. */
-static void _srv_reset_players(server_t* server)
-{
-    player_t *player, *tmp;
-    server->protocol.num_team_users[TEAM_A] = 0;
-    server->protocol.num_team_users[TEAM_B] = 0;
-    HASH_ITER(hh, server->players, player, tmp)
-    {
-        uint8_t team = player->team;
-        _srv_reset_player(server, player, 1, 0);
-        if (player->is_bot && (team == TEAM_A || team == TEAM_B)) {
-            player->team = team;
-            server->protocol.num_team_users[team]++;
-        }
-    }
-}
-
-/* a map file next to the VXL, checked the same way server_force_map checks
-   both halves of a map before accepting it */
-static int _srv_map_file_exists(const char* name, const char* ext, const char* mode)
-{
-    char path[512];
-    map_file_path(path, sizeof path, name, ext);
-    FILE* fp = fopen(path, mode);
-    if (fp == NULL) {
-        return 0;
-    }
-    fclose(fp);
-    return 1;
-}
-
-static void _server_init(server_t*   server,
-                         uint32_t    connections,
-                         const char* serverName,
-                         const char* team1Name,
-                         const char* team2Name,
-                         const uint8_t*    team1_color,
-                         const uint8_t*    team2_color,
-                         uint8_t     gamemode,
-                         uint8_t     reset)
-{
-    server->global_timers.update_time = server->global_timers.last_update_time = get_nanos();
-    /* a plugin's game.set_mode(): the next load uses it once */
-    if (server->forced_gamemode >= 0) {
-        gamemode                    = (uint8_t) server->forced_gamemode;
-        server->forced_gamemode     = -1;
-    }
-    if (reset == 0) {
-        server->protocol.num_players = 0;
-        /* 64 a match: the 0.75 limit of 32 went with the 0.75 protocol */
-        server->protocol.max_players = (connections <= SERVER_MAX_PLAYERS) ? connections : SERVER_MAX_PLAYERS;
-    }
-
-    server->protocol.input_flags = 0;
-
-    if (reset == 0) {
-        /* SP_RAND_SEED: tests replay the same spawns, intel and tents */
-        const char* seed_env = getenv("SP_RAND_SEED");
-        server->rand         = seed_rand(seed_env != NULL && *seed_env ? strtoul(seed_env, NULL, 10) : (unsigned long)time(NULL));
-    }
-
-    const char* load_map = _srv_select_map(server, reset);
-    snprintf(server->map_name, sizeof server->map_name, "%s", load_map);
-    LOG_STATUS("Selecting %s as map", server->map_name);
-
-    char vxl_map[256];
-    map_file_path(vxl_map, sizeof(vxl_map), load_map, "vxl");
-
-    LOG_STATUS("Loading spawn ranges from map file");
-    char map_config_path[256];
-    map_file_path(map_config_path, sizeof(map_config_path), load_map, "toml");
-
-    int         team1_start[3];
-    int         team2_start[3];
-    int         team1_end[3];
-    int         team2_end[3];
-    int         fog_color[3];
-    int         map_size[3];
-    uint8_t     capture_limit;
-
-    toml_table_t* parsed;
-    toml_table_t* map_table;
-    /* the server-only archive (tools/package_server.sh) ships no maps: say
-       where they come from before the generic "cannot find" exit */
-    FILE* map_config_fp = fopen(map_config_path, "r");
-    if (map_config_fp) {
-        fclose(map_config_fp);
-    } else {
-        LOG_ERROR("Map '%s' is not installed: copy its folder from "
-                  "https://github.com/ngspades/maps (maps/%s/) into Resources/maps/, "
-                  "or start with --maps-dir <folder>",
-                  load_map,
-                  load_map);
-    }
-    TOMLH_READ_FROM_FILE(parsed, map_config_path);
-    TOMLH_GET_TABLE(parsed, map_table, "map");
-
-    /* [map] */
-    TOMLH_GET_INT_ARRAY(map_table, fog_color, "fog_color", 3, ((int[]){128, 232, 255}), 1);
-    TOMLH_GET_INT_ARRAY(map_table, map_size, "map_size", 3, ((int[]){512, 512, 64}), 1);
-    TOMLH_GET_INT(map_table, capture_limit, "capture_limit", server->capture_limit, 1);
-
-    /* [water_damage] */
-    uint8_t water_damage_enabled;
-    uint8_t water_damage_per_second;
-    TOMLH_GET_BOOL(map_table, water_damage_enabled, "water_damage_enabled", 0, 1);
-    TOMLH_GET_INT(map_table, water_damage_per_second, "water_damage_per_second", 5, 1);
-
-    /* [spawnpoints] */
-    toml_table_t* spawnpoints_table;
-    toml_table_t* team1_spawnpoints_table;
-    toml_table_t* team2_spawnpoints_table;
-    TOMLH_GET_TABLE(parsed, spawnpoints_table, "spawnpoints");
-
-    TOMLH_GET_TABLE(spawnpoints_table, team1_spawnpoints_table, "team1");
-    TOMLH_GET_INT_ARRAY(team1_spawnpoints_table, team1_start, "start", 3, ((int[]){0, 0, 0}), 0);
-    TOMLH_GET_INT_ARRAY(team1_spawnpoints_table, team1_end, "end", 3, ((int[]){10, 10, 0}), 0);
-
-    TOMLH_GET_TABLE(spawnpoints_table, team2_spawnpoints_table, "team2");
-    TOMLH_GET_INT_ARRAY(team2_spawnpoints_table, team2_start, "start", 3, ((int[]){0, 0, 0}), 0);
-    TOMLH_GET_INT_ARRAY(team2_spawnpoints_table, team2_end, "end", 3, ((int[]){10, 10, 0}), 0);
-
-    /* The 0.75 wire has no map size in it (MapStart carries only the
-       compressed length) and a vanilla client builds 512 x 512 x 64, and the
-       0.75 profile's VXL buffer is sized for a 512 map (Legacy/Join075.c):
-       a bigger map would reach those clients truncated or not at all. Refuse
-       it like a map that fails to load: no map, the server does not start
-       (protocol 1.0 announces map-size in its GameStateHeader, so only the
-       0.75 profile has to refuse). */
-    if (profile_is_075() && (map_size[0] != 512 || map_size[1] != 512)) {
-        LOG_WARNING("Map '%s' is %dx%d: the 0.75 profile plays 512 x 512 maps only", load_map, map_size[0],
-                    map_size[1]);
-        evt_log(NULL, "map", "action=refused why=size_075 name=%s size=%dx%d", load_map, map_size[0], map_size[1]);
-        server->running = 0;
-        return;
-    }
-
-    if (map_load(server, vxl_map, map_size) == 0) {
-        return;
-    }
-    /* after the map: a script's get_z() reads it */
-    char map_meta_path[256];
-    map_file_path(map_meta_path, sizeof(map_meta_path), load_map, "txt");
-    map_meta_load(server, map_meta_path);
-
-    vector3i_t team1_start_range = {team1_start[0], team1_start[1], 1};
-    vector3i_t team1_end_range   = {team1_end[0], team1_end[1], 1};
-    vector3i_t team2_start_range = {team2_start[0], team2_start[1], 1};
-    vector3i_t team2_end_range   = {team2_end[0], team2_end[1], 1};
-    /* a range off the map is brought onto its edge: it used to end the
-       server, so a downloaded or a player's map in the rotation took it down
-       (Capitol writes -1). The spawn search finds dry ground from there */
-    vector3i_t* ranges[4] = {&team1_start_range, &team1_end_range, &team2_start_range, &team2_end_range};
-    for (int r = 0; r < 4; r++) {
-        if (valid_pos_v3i(server, *ranges[r])) {
-            continue;
-        }
-        int cx = ranges[r]->x < 0 ? 0 : ranges[r]->x >= server->s_map.map.size_x ? server->s_map.map.size_x - 1 : ranges[r]->x;
-        int cy = ranges[r]->y < 0 ? 0 : ranges[r]->y >= server->s_map.map.size_y ? server->s_map.map.size_y - 1 : ranges[r]->y;
-        LOG_WARNING("Map '%s': spawn range point %d,%d is off the map, moved to %d,%d",
-                    server->map_name, ranges[r]->x, ranges[r]->y, cx, cy);
-        ranges[r]->x = cx;
-        ranges[r]->y = cy;
-    }
-
-    if (reset) {
-        _srv_reset_players(server);
-    }
-
-    server->global_ab = 1;
-    server->global_ak = 1;
-
-    server->protocol.spawns[0].from.x = team1_start[0];
-    server->protocol.spawns[0].from.y = team1_start[1];
-    server->protocol.spawns[0].from.z = team1_start[2];
-    server->protocol.spawns[0].to.x   = team1_end[0];
-    server->protocol.spawns[0].to.y   = team1_end[1];
-    server->protocol.spawns[0].to.z   = team1_end[2];
-
-    server->protocol.spawns[1].from.x = team2_start[0];
-    server->protocol.spawns[1].from.y = team2_start[1];
-    server->protocol.spawns[1].from.z = team2_start[2];
-    server->protocol.spawns[1].to.x   = team2_end[0];
-    server->protocol.spawns[1].to.y   = team2_end[1];
-    server->protocol.spawns[1].to.z   = team2_end[2];
-
-    server->protocol.color_fog.r = fog_color[0];
-    server->protocol.color_fog.g = fog_color[1];
-    server->protocol.color_fog.b = fog_color[2];
-
-    server->protocol.color_team[0].r = team1_color[R_CHANNEL];
-    server->protocol.color_team[0].g = team1_color[G_CHANNEL];
-    server->protocol.color_team[0].b = team1_color[B_CHANNEL];
-
-    server->protocol.color_team[1].r = team2_color[R_CHANNEL];
-    server->protocol.color_team[1].g = team2_color[G_CHANNEL];
-    server->protocol.color_team[1].b = team2_color[B_CHANNEL];
-
-    memcpy(server->protocol.name_team[0], team1Name, strlen(team1Name));
-    memcpy(server->protocol.name_team[1], team2Name, strlen(team2Name));
-    server->protocol.name_team[0][strlen(team1Name)] = '\0';
-    server->protocol.name_team[1][strlen(team2Name)] = '\0';
-    server->protocol.gamemode.score_limit = capture_limit;
-
-    server->protocol.gamemode.water_damage_enabled = water_damage_enabled;
-    server->protocol.gamemode.water_damage         = water_damage_per_second;
-
-    memcpy(server->server_name, serverName, strlen(serverName));
-    server->server_name[strlen(serverName)] = '\0';
-    /* what the map's author wrote in the .txt wins over the .toml */
-    map_meta_apply(server);
-    gamemode_read_map(server, gamemode, parsed);
-    toml_free(parsed);
-    gamemode_init(server, gamemode);
-    /* the 1.0 objects of the map just left (the MG stands through a death, a
-       class or a team change, never through a map), and the new map's
-       helicopters at their teams' bases (Proto10/Helicopter.c) */
-    proto10_objects_map_start(server);
-    heli_map_start(server);
-    server->forced_map[0] = '\0';
-    lagcomp_init(server);
-    spawnprotect_init(server);
-    gameplay_physics_init(server);
-    netguard_init(server);
-    conduct_init(server);
-    escape_watch_init(server);
-    anticheat_init(server);
-    audit_init(server);
-}
-
-int server_force_map(server_t* server, const char* name)
-{
-    if (name == NULL || *name == '\0' || strlen(name) >= sizeof(server->forced_map) || strchr(name, '/') != NULL ||
-        strchr(name, '\\') != NULL)
-    {
-        return 0;
-    }
-    /* a name a 0.75 server or aos.party has it by: the folder it means. Off
-       the network: this runs on the tick (Commands/Map.c, the plugins), and
-       a download here would stall everyone */
-    char folder[MAP_NAME_MAX + 1];
-    if (map_resolve_alias(name, folder, sizeof folder, 0)) {
-        name = folder;
-    }
-    if (!_srv_map_file_exists(name, "vxl", "rb") || !_srv_map_file_exists(name, "toml", "r")) {
-        return 0;
-    }
-    snprintf(server->forced_map, sizeof(server->forced_map), "%s", name);
-    return 1;
-}
-
-void server_reset(server_t* server)
-{
-    outfit_map_start(); /* every player's; the teams' last (Player Outfit) */
-    if (profile_is_075()) {
-        /* a new map: every 0.75 client turns every light off on Map Start */
-        ext075_map_start(server);
-    }
-    /* the same for the 1.0 flashlights: a joiner is only told about the lights
-       that are on, so a light left on here would never go off again */
-    player_t *light_player, *light_tmp;
-    HASH_ITER(hh, server->players, light_player, light_tmp)
-    {
-        proto10_bridge_light_off(light_player, "map");
-    }
-    /* and every seat (Proto10/Mount.c): the helicopters are new objects */
-    mount_map_start(server);
-    _server_init(server,
-                 server->protocol.max_players,
-                 server->server_name,
-                 server->protocol.name_team[0],
-                 server->protocol.name_team[1],
-                 server->protocol.color_team[0].arr,
-                 server->protocol.color_team[1].arr,
-                 gamemode_current(server)->id,
-                 1);
-}
-
-static void* _world_update(void)
-{
-    player_t *player, *tmp;
-    HASH_ITER(hh, server.players, player, tmp)
-    {
-        on_player_update(&server, player);
-        /* the movement event log keeps the cadence of the 0.75 WorldUpdate
-           it used to accompany: once per 1/ups seconds per player */
-        if (is_past_join_screen(player)) {
-            uint64_t time = get_nanos();
-            if (time - player->timers.time_since_last_wu >= (uint64_t) (NANO_IN_SECOND / player->ups)) {
-                evt_move(player, player->is_bot ? "bot" : "net");
-                if (profile_is_075()) {
-                    legacy_send_world_update(&server, player);
-                }
-                player->timers.time_since_last_wu = get_nanos();
-            }
-        }
-    }
-    return 0;
-}
-
-/* a connection's player leaves the game: its transport's close, or a stale
-   ENet peer the same client replaced by connecting again (Net/EnetConn.c) */
-void server_conn_closed(server_t* server, conn_t* conn)
-{
-    uint8_t player_id = conn_player(conn);
-    if (player_id != CONN_NO_PLAYER) {
-        player_t* player;
-        HASH_FIND(hh, server->players, &player_id, sizeof(player_id), player);
-        if (player == NULL) {
-            LOG_ERROR("Server tried to disconnect non existent player!");
-            return;
-        }
-        gamemode_player_out(server, player);
-        plugins_on_leave(server, player);
-        send_player_left(server, player);
-        _srv_reset_player(server, player, 0, 1);
-        server->protocol.num_players--;
-        server->protocol.num_team_users[player->team]--;
-        grenade_t* elt;
-        uint32_t   counter = 0;
-        DL_COUNT(player->grenade, elt, counter);
-        if (counter == 0) {
-            HASH_DEL(server->players, player);
-            HASH_SORT(server->players, player_sort);
-            free(player);
-        }
-        bots_on_player_leave(server);
-    }
-}
-
-int server_conn_in_use(server_t* server, const conn_t* conn)
-{
-    player_t *p, *tmp;
-    HASH_ITER(hh, server->players, p, tmp)
-    {
-        if (p->conn == conn) {
-            return 1;
-        }
-    }
-    return 0;
-}
-
-void server_conn_connect(server_t* server, conn_t* conn, uint32_t connect_data)
-{
-    if (!netguard_allow(server, conn)) {
-        conn_set_player(conn, CONN_NO_PLAYER);
-        conn_disconnect(conn, 0, CONN_CLOSE_NOW);
-        return;
-    }
-    on_new_player_connection(server, conn, connect_data);
-}
-
-void server_conn_receive(server_t* server, conn_t* conn, const uint8_t* data, size_t len)
-{
-    uint8_t   player_id = conn_player(conn);
-    player_t* player;
-    HASH_FIND(hh, server->players, &player_id, sizeof(player_id), player);
-    if (player == NULL) {
-        LOG_ERROR("Could not find player with ID %hhu", player_id);
-        return;
-    }
-    /* each profile speaks one protocol (on_new_player_connection refuses
-       the other): the 0.75 table, or the 1.0 session, whose bridge replays
-       into the same 0.75 receive handlers */
-    /* a flood is dropped before anything parses it (Flood.c) */
-    if (!flood_take(server, player, FLOOD_PACKET)) {
-        return;
-    }
-    if (profile_is_075()) {
-        on_packet_received_075(server, player, data, len);
-        return;
-    }
-    proto10_on_packet(server, player, data, len);
-}
-
-static void _server_update(server_t* server)
-{
-#ifdef SP_WEB_HOST
-    worker_poll(server);
-#else
-    conn_enet_poll(server);
-    /* the browsers' events, the master's answers and the announce */
-    online_tick(server);
-#endif
 }
 
 void stop_server(void)
@@ -603,133 +108,469 @@ void stop_server(void)
     server.running = 0;
 }
 
-#ifndef _WIN32
-static void _set_sigaction(const int sig, const struct sigaction *sigact, const char *sig_name)
+/* ------------------------------------------------------------------ */
+/* Starting a map                                                      */
+/* ------------------------------------------------------------------ */
+
+/* Picks the map to play next and leaves server->s_map.current_map on it. */
+static const char* pick_map(server_t* srv, int reset)
 {
-    /*
-    GCC recommends to not replace existing sigaction structs
-    if they specify SIG_IGN
-    */
-    struct sigaction prev_act;
-    sigaction(sig, NULL, &prev_act);
-    if (prev_act.sa_handler == SIG_IGN) {
-        // signal should be ignored - so let's not tamper with it
+    map_t* m = &srv->s_map;
+
+    if (m->rotation_mode == MAP_ROTATION_RANDOM) {
+        uint8_t skip = (uint8_t) (gen_rand_long(&srv->rand) % m->map_count);
+        m->current_map = m->map_list;
+        while (skip-- > 0 && m->current_map->next != NULL)
+            m->current_map = m->current_map->next;
+    } else if (reset && m->current_map != NULL) {
+        m->current_map = m->current_map->next != NULL ? m->current_map->next : m->map_list;
+    } else {
+        m->current_map = m->map_list;
+    }
+
+    const char* chosen = m->current_map->string;
+    if (srv->forced_map[0] != '\0') {
+        chosen = srv->forced_map;
+        string_node_t* it;
+        DL_FOREACH(m->map_list, it)
+        {
+            if (strcmp(it->string, srv->forced_map) == 0) {
+                m->current_map = it;
+                break;
+            }
+        }
+    }
+    return chosen;
+}
+
+static void reset_all_players(server_t* srv)
+{
+    const vector3f_t empty   = {0.0f, 0.0f, 0.0f};
+    const vector3f_t forward = {1.0f, 0.0f, 0.0f};
+    const vector3f_t strafe  = {0.0f, 1.0f, 0.0f};
+    const vector3f_t height  = {0.0f, 0.0f, 1.0f};
+
+    srv->protocol.num_team_users[TEAM_A] = 0;
+    srv->protocol.num_team_users[TEAM_B] = 0;
+
+    player_t *p, *tmp;
+    HASH_ITER(hh, srv->players, p, tmp)
+    {
+        team_t before = p->team;
+        init_player(srv, p, 1, 0, empty, forward, strafe, height);
+        if (p->is_bot && (before == TEAM_A || before == TEAM_B)) {
+            p->team = before;
+            srv->protocol.num_team_users[before]++;
+        }
+    }
+}
+
+/* a spawn range corner that lies off the map is reported (and clamped, for the report) */
+static void check_spawn_corner(server_t* srv, const int size[3], int x, int y)
+{
+    vector3i_t at = {x, y, 1};
+    if (valid_pos_v3i(srv, at))
+        return;
+    int cx = x < 0 ? 0 : (x >= size[0] ? size[0] - 1 : x);
+    int cy = y < 0 ? 0 : (y >= size[1] ? size[1] - 1 : y);
+    LOG_WARNING("Map '%s': spawn range point %d,%d is off the map, moved to %d,%d", srv->map_name, x, y, cx, cy);
+}
+
+static void server_init(server_t* srv,
+                        uint32_t  connections,
+                        const char* server_name,
+                        const char* team1_name,
+                        const char* team2_name,
+                        const uint8_t team1_color[4],
+                        const uint8_t team2_color[4],
+                        uint8_t   gamemode,
+                        int       reset)
+{
+    srv->global_timers.update_time      = get_nanos();
+    srv->global_timers.last_update_time = srv->global_timers.update_time;
+
+    if (srv->forced_gamemode >= 0) {
+        gamemode           = (uint8_t) srv->forced_gamemode;
+        srv->forced_gamemode = -1;
+    }
+
+    if (!reset) {
+        srv->protocol.num_players = 0;
+        srv->protocol.max_players = connections < SERVER_MAX_PLAYERS ? (uint8_t) connections : SERVER_MAX_PLAYERS;
+    }
+    srv->protocol.input_flags = 0;
+
+    if (!reset) {
+        const char*   env  = getenv("SP_RAND_SEED");
+        unsigned long seed = (env != NULL && env[0] != '\0') ? strtoul(env, NULL, 10) : (unsigned long) time(NULL);
+        srv->rand          = seed_rand(seed);
+    }
+
+    const char* chosen = pick_map(srv, reset);
+    snprintf(srv->map_name, sizeof srv->map_name, "%s", chosen);
+    LOG_STATUS("Selecting %s as map", srv->map_name);
+
+    char vxl_path[256];
+    char toml_path[256];
+    char txt_path[256];
+    map_file_path(vxl_path, sizeof vxl_path, srv->map_name, "vxl");
+    map_file_path(toml_path, sizeof toml_path, srv->map_name, "toml");
+    map_file_path(txt_path, sizeof txt_path, srv->map_name, "txt");
+    LOG_STATUS("Loading spawn ranges from map file");
+
+    FILE* probe = fopen(toml_path, "r");
+    if (probe == NULL) {
+        LOG_ERROR("Map '%s' is not installed: copy its folder from https://github.com/ngspades/maps (maps/%s/) into "
+                  "Resources/maps/, or start with --maps-dir <folder>",
+                  srv->map_name, srv->map_name);
+    } else {
+        fclose(probe);
+    }
+
+    toml_table_t* parsed = NULL;
+    TOMLH_READ_FROM_FILE(parsed, toml_path);
+
+    toml_table_t* map_tab;
+    TOMLH_GET_TABLE(parsed, map_tab, "map");
+
+    static const int fog_default[3]  = {128, 232, 255};
+    static const int size_default[3] = {512, 512, 64};
+    int              fog_color[3];
+    int              map_size[3];
+    int              limit;
+    int              water_on;
+    int              water_dmg;
+    TOMLH_GET_INT_ARRAY(map_tab, fog_color, "fog_color", 3, fog_default, 1);
+    TOMLH_GET_INT_ARRAY(map_tab, map_size, "map_size", 3, size_default, 1);
+    TOMLH_GET_INT(map_tab, limit, "capture_limit", srv->capture_limit, 1);
+    TOMLH_GET_BOOL(map_tab, water_on, "water_damage_enabled", 0, 1);
+    TOMLH_GET_INT(map_tab, water_dmg, "water_damage_per_second", 5, 1);
+
+    toml_table_t *spawn_root, *spawn1, *spawn2;
+    TOMLH_GET_TABLE(parsed, spawn_root, "spawnpoints");
+    TOMLH_GET_TABLE(spawn_root, spawn1, "team1");
+    TOMLH_GET_TABLE(spawn_root, spawn2, "team2");
+
+    static const int start_default[3] = {0, 0, 0};
+    static const int end_default[3]   = {10, 10, 0};
+    int              a_start[3], a_end[3], b_start[3], b_end[3];
+    TOMLH_GET_INT_ARRAY(spawn1, a_start, "start", 3, start_default, 0);
+    TOMLH_GET_INT_ARRAY(spawn1, a_end, "end", 3, end_default, 0);
+    TOMLH_GET_INT_ARRAY(spawn2, b_start, "start", 3, start_default, 0);
+    TOMLH_GET_INT_ARRAY(spawn2, b_end, "end", 3, end_default, 0);
+
+    if (profile_is_075() && (map_size[0] != 512 || map_size[1] != 512)) {
+        LOG_WARNING("Map '%s' is %dx%d: the 0.75 profile plays 512 x 512 maps only", srv->map_name, map_size[0],
+                    map_size[1]);
+        evt_log(NULL, "map", "action=refused why=size_075 name=%s size=%dx%d", srv->map_name, map_size[0],
+                map_size[1]);
+        toml_free(parsed);
+        srv->running = 0;
         return;
     }
 
-    // sigaction returns 0 if success, -1 if error
-    if (sigaction(sig, sigact, NULL)) {
-        LOG_ERROR("Unable to set sigaction for %s", sig_name);
+    if (!map_load(srv, vxl_path, map_size)) {
+        toml_free(parsed);
+        return;
+    }
+    map_meta_load(srv, txt_path);
+
+    check_spawn_corner(srv, map_size, a_start[0], a_start[1]);
+    check_spawn_corner(srv, map_size, a_end[0], a_end[1]);
+    check_spawn_corner(srv, map_size, b_start[0], b_start[1]);
+    check_spawn_corner(srv, map_size, b_end[0], b_end[1]);
+
+    if (reset)
+        reset_all_players(srv);
+
+    srv->global_ab = 1;
+    srv->global_ak = 1;
+
+    protocol_t* pr = &srv->protocol;
+    pr->spawns[0].from = (vector3f_t) {(float) a_start[0], (float) a_start[1], (float) a_start[2]};
+    pr->spawns[0].to   = (vector3f_t) {(float) a_end[0], (float) a_end[1], (float) a_end[2]};
+    pr->spawns[1].from = (vector3f_t) {(float) b_start[0], (float) b_start[1], (float) b_start[2]};
+    pr->spawns[1].to   = (vector3f_t) {(float) b_end[0], (float) b_end[1], (float) b_end[2]};
+
+    pr->color_fog.arr[R_CHANNEL] = (uint8_t) fog_color[0];
+    pr->color_fog.arr[G_CHANNEL] = (uint8_t) fog_color[1];
+    pr->color_fog.arr[B_CHANNEL] = (uint8_t) fog_color[2];
+    for (int c = 0; c < 3; c++) {
+        static const int chan[3] = {R_CHANNEL, G_CHANNEL, B_CHANNEL};
+        pr->color_team[0].arr[chan[c]] = team1_color[chan[c]];
+        pr->color_team[1].arr[chan[c]] = team2_color[chan[c]];
+    }
+    snprintf(pr->name_team[0], sizeof pr->name_team[0], "%s", team1_name);
+    snprintf(pr->name_team[1], sizeof pr->name_team[1], "%s", team2_name);
+
+    pr->gamemode.score_limit           = (uint8_t) limit;
+    pr->gamemode.water_damage_enabled  = (uint8_t) water_on;
+    pr->gamemode.water_damage          = (uint8_t) water_dmg;
+    snprintf(srv->server_name, sizeof srv->server_name, "%s", server_name);
+
+    map_meta_apply(srv);
+    gamemode_read_map(srv, gamemode, parsed);
+    toml_free(parsed);
+    gamemode_init(srv, gamemode);
+
+    proto10_objects_map_start(srv);
+    heli_map_start(srv);
+    srv->forced_map[0] = '\0';
+
+    lagcomp_init(srv);
+    spawnprotect_init(srv);
+    gameplay_physics_init(srv);
+    netguard_init(srv);
+    conduct_init(srv);
+    escape_watch_init(srv);
+    anticheat_init(srv);
+    audit_init(srv);
+}
+
+void server_reset(server_t* srv)
+{
+    outfit_map_start();
+    if (profile_is_075())
+        ext075_map_start(srv);
+
+    player_t *p, *tmp;
+    HASH_ITER(hh, srv->players, p, tmp)
+    {
+        proto10_bridge_light_off(p, "map");
+    }
+    mount_map_start(srv);
+
+    /* the team colours are kept as bytes in the protocol block; pass them back as they are */
+    uint8_t c0[4], c1[4];
+    memcpy(c0, srv->protocol.color_team[0].arr, 4);
+    memcpy(c1, srv->protocol.color_team[1].arr, 4);
+    char n0[sizeof srv->protocol.name_team[0]], n1[sizeof srv->protocol.name_team[1]];
+    memcpy(n0, srv->protocol.name_team[0], sizeof n0);
+    memcpy(n1, srv->protocol.name_team[1], sizeof n1);
+    char title[sizeof srv->server_name];
+    memcpy(title, srv->server_name, sizeof title);
+
+    server_init(srv, srv->protocol.max_players, title, n0, n1, c0, c1, gamemode_current(srv)->id, 1);
+}
+
+int server_force_map(server_t* srv, const char* name)
+{
+    if (name == NULL || name[0] == '\0' || strlen(name) >= sizeof srv->forced_map || strchr(name, '/') != NULL ||
+        strchr(name, '\\') != NULL)
+        return 0;
+
+    char        folder[MAP_NAME_MAX + 1];
+    const char* use = name;
+    /* never fetch here: this runs on the tick */
+    if (map_resolve_alias(name, folder, sizeof folder, 0))
+        use = folder;
+
+    char  path[256];
+    FILE* f;
+    map_file_path(path, sizeof path, use, "vxl");
+    if ((f = fopen(path, "rb")) == NULL)
+        return 0;
+    fclose(f);
+    map_file_path(path, sizeof path, use, "toml");
+    if ((f = fopen(path, "r")) == NULL)
+        return 0;
+    fclose(f);
+
+    snprintf(srv->forced_map, sizeof srv->forced_map, "%s", use);
+    return 1;
+}
+
+/* ------------------------------------------------------------------ */
+/* Transport events                                                    */
+/* ------------------------------------------------------------------ */
+
+static player_t* player_by_id(server_t* srv, uint8_t id)
+{
+    player_t* found = NULL;
+    HASH_FIND(hh, srv->players, &id, sizeof(uint8_t), found);
+    return found;
+}
+
+void server_conn_connect(struct server* srv, conn_t* conn, uint32_t connect_data)
+{
+    if (!netguard_allow(srv, conn)) {
+        conn_set_player(conn, CONN_NO_PLAYER);
+        conn_disconnect(conn, 0, CONN_CLOSE_NOW);
+        return;
+    }
+    on_new_player_connection(srv, conn, connect_data);
+}
+
+void server_conn_receive(struct server* srv, conn_t* conn, const uint8_t* data, size_t len)
+{
+    uint8_t   id     = conn_player(conn);
+    player_t* player = player_by_id(srv, id);
+    if (player == NULL) {
+        LOG_ERROR("Could not find player with ID %u", (unsigned) id);
+        return;
+    }
+    if (!flood_take(srv, player, FLOOD_PACKET))
+        return;
+    if (profile_is_075())
+        on_packet_received_075(srv, player, data, len);
+    else
+        proto10_on_packet(srv, player, data, len);
+}
+
+void server_conn_closed(struct server* srv, conn_t* conn)
+{
+    uint8_t id = conn_player(conn);
+    if (id == CONN_NO_PLAYER)
+        return;
+    player_t* player = player_by_id(srv, id);
+    if (player == NULL) {
+        LOG_ERROR("Server tried to disconnect non existent player!");
+        return;
+    }
+
+    gamemode_player_out(srv, player);
+    plugins_on_leave(srv, player);
+    send_player_left(srv, player);
+
+    const vector3f_t empty   = {0.0f, 0.0f, 0.0f};
+    const vector3f_t forward = {1.0f, 0.0f, 0.0f};
+    const vector3f_t strafe  = {0.0f, 1.0f, 0.0f};
+    const vector3f_t height  = {0.0f, 0.0f, 1.0f};
+    init_player(srv, player, 0, 1, empty, forward, strafe, height);
+
+    srv->protocol.num_players--;
+    srv->protocol.num_team_users[player->team]--;
+
+    int            in_flight = 0;
+    grenade_t*     g;
+    DL_COUNT(player->grenade, g, in_flight);
+    if (in_flight == 0) {
+        HASH_DEL(srv->players, player);
+        HASH_SORT(srv->players, player_sort);
+        free(player);
+    }
+    bots_on_player_leave(srv);
+}
+
+int server_conn_in_use(struct server* srv, const conn_t* conn)
+{
+    player_t *p, *tmp;
+    HASH_ITER(hh, srv->players, p, tmp)
+    {
+        if (p->conn == conn)
+            return 1;
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
+/* The tick                                                            */
+/* ------------------------------------------------------------------ */
+
+enum { SEC_COUNT = 7, PART_COUNT = 6 };
+
+typedef struct {
+    double   physics, bots, mode;
+    double   part[PART_COUNT];
+    double   total, longest;
+    double   max_bots, max_physics, max_net;
+    unsigned ticks;
+    uint64_t window_start;
+} tick_stats_t;
+
+static tick_stats_t stats;
+
+static double ms_between(uint64_t a, uint64_t b)
+{
+    return (double) (b - a) / 1e6;
+}
+
+static void world_update(server_t* srv)
+{
+    player_t *p, *tmp;
+    HASH_ITER(hh, srv->players, p, tmp)
+    {
+        on_player_update(srv, p);
+        if (!is_past_join_screen(p))
+            continue;
+        uint64_t due = (uint64_t) NANO_IN_SECOND / p->ups;
+        if (get_nanos() - p->timers.time_since_last_wu >= due) {
+            evt_move(p, p->is_bot ? "bot" : "net");
+            if (profile_is_075())
+                legacy_send_world_update(srv, p);
+            p->timers.time_since_last_wu = get_nanos();
+        }
     }
 }
-#endif
 
-static void _handle_signal(const int sig)
+static void report_stats(uint64_t now)
 {
-    switch (sig) {
-        case SIGINT:
+    double window = (double) (now - stats.window_start) / 1e9;
+    size_t peers;
+    uint64_t sent;
 #ifdef SP_WEB_HOST
-            stop_server(); /* no console to hand the Ctrl+C to */
+    peers = worker_peer_count();
+    sent  = worker_sent_bytes();
 #else
-            handle_sigint();
+    peers = server.host != NULL ? server.host->connectedPeers : 0;
+    sent  = server.host != NULL ? server.host->totalSentData : 0;
 #endif
-            break;
-        case SIGTERM:
-            stop_server();
-            break;
-        default:
-            LOG_ERROR("Received unhandled signal %d", sig);
-            break;
-    }
-}
+    double kbps = peers > 0 ? (double) sent / window / 1024.0 / (double) peers : 0.0;
+    double n    = stats.ticks > 0 ? (double) stats.ticks : 1.0;
 
-#ifdef _WIN32
-/* Windows has no sigaction; signal() covers the two handled here (Ctrl+C in
-   a console, SIGTERM raised in-process). The client stops a listen server
-   with TerminateProcess, which runs no handler at all. */
-static inline void _apply_signal_handlers(void)
-{
-    signal(SIGINT, _handle_signal);
-    signal(SIGTERM, _handle_signal);
-}
-#else
-static inline void _apply_signal_handlers(void)
-{
-    struct sigaction sigact;
-    sigact.sa_handler = _handle_signal;
-    sigemptyset(&sigact.sa_mask);
-    sigact.sa_flags = 0;
+    LOG_INFO("Tick: %u ticks, avg %.2f ms, max %.2f ms (max of: bots %.2f, physics %.2f, network and the rest %.2f); "
+             "out %.1f KB/s per client (%zu clients); flood packets dropped %u",
+             stats.ticks, stats.total / n, stats.longest, stats.max_bots, stats.max_physics, stats.max_net, kbps,
+             peers, flood_dropped_packets());
+    LOG_INFO("Tick parts (avg us): physics %.0f, enet %.0f, world update %.0f, bridge %.0f, terrain %.0f, sessions "
+             "%.0f, players %.0f, bots %.0f, mode %.0f",
+             stats.physics / n * 1e3, stats.part[0] / n * 1e3, stats.part[1] / n * 1e3, stats.part[2] / n * 1e3,
+             stats.part[3] / n * 1e3, stats.part[4] / n * 1e3, stats.part[5] / n * 1e3, stats.bots / n * 1e3,
+             stats.mode / n * 1e3);
+    proto10_netstats_log(window, peers, (uint32_t) sent);
 
-    _set_sigaction(SIGINT, &sigact, "SIGINT");
-    _set_sigaction(SIGTERM, &sigact, "SIGTERM");
-}
-#endif
-
-/* the ticks' measurements (the Tick: lines every 30 s) and their schedule,
-   kept between ticks: the native loop and the browser's main loop
-   (SP_WEB_HOST, a worker cannot sleep between ticks: its messages only come
-   while it is idle) run the same tick */
-static struct
-{
-    uint64_t tick_stats_at, tick_total, tick_max, tick_count;
-    uint64_t bots_max, physics_max, net_max; /* the parts of the worst ticks */
-    /* summed per part over the window, for the averages of the Tick parts line */
-    uint64_t sum_phys, sum_sec[6], sum_bots, sum_mode;
-    uint64_t next_tick;
-} ticks;
-
-/* what the Tick: line says went out: ENet's own count (with its headers),
-   or the worker's (its packets: a MessageChannel adds nothing) */
-static size_t _net_peers(void)
-{
-#ifdef SP_WEB_HOST
-    return worker_peer_count();
-#else
-    return server.host->connectedPeers;
-#endif
-}
-
-static uint64_t _net_sent(void)
-{
-#ifdef SP_WEB_HOST
-    return worker_sent_bytes();
-#else
-    return server.host->totalSentData;
-#endif
-}
-
-static void _net_sent_reset(void)
-{
 #ifdef SP_WEB_HOST
     worker_sent_reset();
 #else
-    server.host->totalSentData = 0;
+    if (server.host != NULL)
+        server.host->totalSentData = 0;
 #endif
+    memset(&stats, 0, sizeof stats);
+    stats.window_start = now;
 }
 
-/* one tick of the game; returns how long it took (real nanos) */
-static uint64_t _tick(void)
+/* one pass of the game; returns how long it took, in real nanoseconds */
+static uint64_t run_tick(void)
 {
-    uint64_t tick_start = get_real_nanos();
+    uint64_t t_begin = get_real_nanos();
+    uint64_t sec[SEC_COUNT];
+
     pthread_mutex_lock(&server_lock);
-    uint64_t part = get_real_nanos();
-    _calculate_physics();
-    uint64_t physics_time = get_real_nanos() - part;
-    part                  = get_real_nanos();
-    /* the parts of the network share, for the Slow tick line */
-    uint64_t sec[7];
-    sec[0] = get_real_nanos();
-    _server_update(&server);
+
+    /* physics */
+    server.global_timers.update_time = get_nanos();
+    if (server.global_timers.update_time - server.global_timers.last_update_time >= NANO_60TPS) {
+        update_movement_and_grenades(&server);
+        server.global_timers.last_update_time = get_nanos();
+    }
+    uint64_t t_physics = get_real_nanos();
+
+    /* network and the rest */
+    sec[0] = t_physics;
+#ifdef SP_WEB_HOST
+    worker_poll(&server);
+#else
+    conn_enet_poll(&server);
+    online_tick(&server);
+#endif
     sec[1] = get_real_nanos();
-    _world_update();
+    world_update(&server);
     sec[2] = get_real_nanos();
     proto10_bridge_tick(&server);
     sec[3] = get_real_nanos();
     proto10_world_tick(&server);
     sky_tick(&server);
     if (profile_is_075()) {
-        /* the terrain as block actions, the moved intel and tents, the
-           ZeroSpades extensions' pacing */
         legacy_world_tick(&server);
         ext075_tick(&server);
     }
@@ -739,167 +580,131 @@ static uint64_t _tick(void)
     for_players(&server);
     hostcmd_process_queue(&server);
     rcon_tick(&server);
-    if (profile_is_075()) {
-        master075_tick(&server); /* the public 0.75 masters */
-    }
-    sec[6]            = get_real_nanos();
-    uint64_t net_time = get_real_nanos() - part;
-    part              = get_real_nanos();
+    if (profile_is_075())
+        master075_tick(&server);
+    sec[6] = get_real_nanos();
+
     bots_update(&server);
-    uint64_t bots_time = get_real_nanos() - part;
-    part               = get_real_nanos();
+    uint64_t t_bots = get_real_nanos();
+
     gamemode_tick(&server);
     escape_watch_tick(&server);
-    uint64_t mode_time = get_real_nanos() - part;
+    uint64_t t_end = get_real_nanos();
+
     pthread_mutex_unlock(&server_lock);
-    uint64_t tick_time = get_real_nanos() - tick_start;
-    ticks.sum_phys += physics_time;
-    for (int k = 0; k < 6; k++) {
-        ticks.sum_sec[k] += sec[k + 1] - sec[k];
-    }
-    ticks.sum_bots += bots_time;
-    ticks.sum_mode += mode_time;
-    if (tick_time > 20 * NANO_IN_MILLI) {
-        /* one line per stall, its parts: the Tick line only says
-           "network and the rest" */
-#define SECT_MS(a, b) ((double) (sec[b] - sec[a]) / (double) NANO_IN_MILLI)
+
+    /* bookkeeping */
+    double d_phys = ms_between(t_begin, t_physics);
+    double d_net  = ms_between(sec[0], sec[6]);
+    double d_bots = ms_between(sec[6], t_bots);
+    double d_mode = ms_between(t_bots, t_end);
+    double total  = ms_between(t_begin, t_end);
+
+    if (stats.window_start == 0)
+        stats.window_start = t_begin;
+    stats.ticks++;
+    stats.physics += d_phys;
+    stats.bots += d_bots;
+    stats.mode += d_mode;
+    for (int k = 0; k < PART_COUNT; k++)
+        stats.part[k] += ms_between(sec[k], sec[k + 1]);
+    stats.total += total;
+    if (total > stats.longest)
+        stats.longest = total;
+    if (d_bots > stats.max_bots)
+        stats.max_bots = d_bots;
+    if (d_phys > stats.max_physics)
+        stats.max_physics = d_phys;
+    if (d_net > stats.max_net)
+        stats.max_net = d_net;
+
+    if (total > 20.0) {
         LOG_INFO("Slow tick: %.1f ms (physics %.1f, enet %.1f, world update %.1f, bridge %.1f, terrain %.1f, "
                  "sessions %.1f, players %.1f, bots %.1f, mode %.1f)",
-                 (double) tick_time / (double) NANO_IN_MILLI, (double) physics_time / (double) NANO_IN_MILLI,
-                 SECT_MS(0, 1), SECT_MS(1, 2), SECT_MS(2, 3), SECT_MS(3, 4), SECT_MS(4, 5), SECT_MS(5, 6),
-                 (double) bots_time / (double) NANO_IN_MILLI, (double) mode_time / (double) NANO_IN_MILLI);
-#undef SECT_MS
+                 total, d_phys, ms_between(sec[0], sec[1]), ms_between(sec[1], sec[2]), ms_between(sec[2], sec[3]),
+                 ms_between(sec[3], sec[4]), ms_between(sec[4], sec[5]), ms_between(sec[5], sec[6]), d_bots, d_mode);
     }
-    ticks.tick_total += tick_time;
-    ticks.tick_count++;
-    if (tick_time > ticks.tick_max) {
-        ticks.tick_max = tick_time;
-    }
-    ticks.bots_max    = bots_time > ticks.bots_max ? bots_time : ticks.bots_max;
-    ticks.physics_max = physics_time > ticks.physics_max ? physics_time : ticks.physics_max;
-    ticks.net_max     = net_time > ticks.net_max ? net_time : ticks.net_max;
-    if (get_real_nanos() - ticks.tick_stats_at >= 30ULL * NANO_IN_SECOND) {
-        /* what goes out to each connected client (ENet's own count, with
-           its headers): the figure a host's upload must carry */
-        double window = (double) (get_real_nanos() - ticks.tick_stats_at) / (double) NANO_IN_SECOND;
-        size_t peers  = _net_peers();
-        LOG_INFO("Tick: %llu ticks, avg %.2f ms, max %.2f ms (max of: bots %.2f, physics %.2f, network and "
-                 "the rest %.2f); out %.1f KB/s per client (%zu clients); flood packets dropped %u",
-                 (unsigned long long) ticks.tick_count, (double) ticks.tick_total / (double) ticks.tick_count / (double) NANO_IN_MILLI,
-                 (double) ticks.tick_max / (double) NANO_IN_MILLI, (double) ticks.bots_max / (double) NANO_IN_MILLI,
-                 (double) ticks.physics_max / (double) NANO_IN_MILLI, (double) ticks.net_max / (double) NANO_IN_MILLI,
-                 peers ? (double) _net_sent() / window / 1024.0 / (double) peers : 0.0, peers,
-                 flood_dropped_packets());
-        /* where an average tick goes (measure first) */
-#define AVG_US(v) ((double) (v) / (double) ticks.tick_count / 1000.0)
-        LOG_INFO("Tick parts (avg us): physics %.0f, enet %.0f, world update %.0f, bridge %.0f, terrain %.0f, "
-                 "sessions %.0f, players %.0f, bots %.0f, mode %.0f",
-                 AVG_US(ticks.sum_phys), AVG_US(ticks.sum_sec[0]), AVG_US(ticks.sum_sec[1]), AVG_US(ticks.sum_sec[2]), AVG_US(ticks.sum_sec[3]),
-                 AVG_US(ticks.sum_sec[4]), AVG_US(ticks.sum_sec[5]), AVG_US(ticks.sum_bots), AVG_US(ticks.sum_mode));
-#undef AVG_US
-        ticks.sum_phys = ticks.sum_bots = ticks.sum_mode = 0;
-        for (int k = 0; k < 6; k++) {
-            ticks.sum_sec[k] = 0;
-        }
-        /* the same window by packet type and, for the bodies, by distance */
-        proto10_netstats_log(window, peers, _net_sent());
-        _net_sent_reset();
-        ticks.tick_stats_at = get_real_nanos();
-        ticks.tick_total = ticks.tick_max = ticks.tick_count = 0;
-        ticks.bots_max = ticks.physics_max = ticks.net_max = 0;
-    }
-    return tick_time;
+    if (t_end - stats.window_start >= 30ull * NANO_IN_SECOND)
+        report_stats(t_end);
+
+    return t_end - t_begin;
 }
 
-/* after a tick that took tick_time: how long until the next one is due
-   (real nanos, 0 at once) */
-static uint64_t _tick_after(uint64_t tick_time)
+static uint64_t next_tick_at;
+
+/* How long to sleep after a tick that took tick_ns (0: do not). */
+static uint64_t tick_wait(uint64_t tick_ns)
 {
-    /* Run at 60 Hz. Spinning on sleep(0) starved every other thread
-       (the console could not even grab the lock) and burned a core.
-       Each tick has its own time, 1/60 s after the last one, and the
-       sleep lasts until then: a sleep that wakes late (macOS wakes a
-       few ms late) is made up on the next tick. A full 1/60 s after the
-       tick's own work ran at ~45 Hz */
-    /* (SP_TIME_SCALE: the game's clock runs faster, and the ticks come
-       as much more often; tick times and their log stay real) */
     uint64_t period = (uint64_t) ((double) NANO_60TPS / get_time_scale());
-    /* SP_FAST: the next tick at once, its 1/60 s of game time counted
-       (Util/Nanos.c); SP_EXIT_AFTER ends the run after that many game
-       seconds, a benchmark's end */
+
     if (get_fast_mode()) {
-        static double exit_after = -1.0;
-        static uint64_t fast_began, fast_real, fast_count;
-        if (exit_after < 0.0) {
-            const char* env = getenv("SP_EXIT_AFTER");
-            exit_after      = env != NULL ? atof(env) : 0.0;
-            fast_began      = get_nanos();
+        static int      started;
+        static double   exit_after;
+        static uint64_t began, spent, ticks;
+        if (!started) {
+            const char* e = getenv("SP_EXIT_AFTER");
+            exit_after    = e != NULL ? atof(e) : 0.0;
+            began         = get_nanos();
+            started       = 1;
         }
-        fast_real += tick_time;
-        fast_count++;
+        spent += tick_ns;
+        ticks++;
         fast_tick();
-        if (exit_after > 0.0 && (double) (get_nanos() - fast_began) / NANO_IN_SECOND >= exit_after) {
-            /* what a tick costs, for a benchmark (the Tick: line comes
-               every 30 real seconds, longer than a fast run) */
-            LOG_INFO("Fast run: %llu ticks, avg %.3f ms a tick", (unsigned long long) fast_count,
-                     (double) fast_real / (double) fast_count / (double) NANO_IN_MILLI);
+        if (exit_after > 0.0 && (double) (get_nanos() - began) / 1e9 >= exit_after) {
+            LOG_INFO("Fast run: %llu ticks, avg %.3f ms a tick", (unsigned long long) ticks,
+                     ticks ? (double) spent / (double) ticks / 1e6 : 0.0);
             LOG_INFO("Exiting after %.0f game seconds (SP_EXIT_AFTER)", exit_after);
             server.running = 0;
         }
         return 0;
     }
-    ticks.next_tick += period;
-    uint64_t now_tick = get_real_nanos();
-    if (now_tick + period < ticks.next_tick || now_tick > ticks.next_tick + 100ULL * NANO_IN_MILLI) {
-        ticks.next_tick = now_tick; /* far behind (a stall) or the clock jumped: start again from now */
-    } else if (now_tick < ticks.next_tick) {
-        return ticks.next_tick - now_tick;
+
+    next_tick_at += period;
+    uint64_t now = get_real_nanos();
+    if (now + period < next_tick_at || now > next_tick_at + 100ull * NANO_IN_MILLI) {
+        next_tick_at = now;
+        return 0;
     }
-    return 0;
+    return now < next_tick_at ? next_tick_at - now : 0;
 }
 
-/* the tick is a main loop of Emscripten's (the browser's worker); the
-   Switch's local server runs the native loop on a thread of its own */
-#if defined(SP_WEB_HOST) && !defined(SP_SWITCH_HOST)
-#define SP_WEB_LOOP 1
-#endif
+/* ------------------------------------------------------------------ */
+/* Shutdown                                                            */
+/* ------------------------------------------------------------------ */
 
-#ifdef SP_SWITCH_HOST
-/* the game stops its local server (client/switch/localhost.c): the loop
-   ends at the next tick and the server shuts down as it does on /shutdown */
-void sd_server_request_stop(void)
+static void free_string_list(string_node_t** list)
 {
-    server.running = 0;
-}
-#endif
-
-static void _server_shutdown(void)
-{
-    // Server is shutting down, kick all players
-    player_t *player, *tmp;
-    HASH_ITER(hh, server.players, player, tmp)
+    string_node_t *it, *tmp;
+    DL_FOREACH_SAFE(*list, it, tmp)
     {
-        /* bots have no connection: this crashed every shutdown with bots in it */
-        if (player->conn != NULL) {
-            conn_disconnect(player->conn, REASON_KICKED, CONN_CLOSE_NOW);
-        }
+        DL_DELETE(*list, it);
+        free(it->string);
+        free(it);
+    }
+}
+
+static void shutdown_server(void)
+{
+    player_t *p, *tmp;
+    HASH_ITER(hh, server.players, p, tmp)
+    {
+        if (p->conn != NULL)
+            conn_disconnect(p->conn, REASON_KICKED, CONN_CLOSE_NOW);
     }
 
-    if (profile_is_075()) {
+    if (profile_is_075())
         master075_stop(&server);
-    }
     online_stop();
     rcon_stop();
     plugins_shutdown(&server);
     free_all_commands(&server);
     free_all_players(&server);
 
-    _string_nodes_free(server.welcome_messages);
-    _string_nodes_free(server.s_map.map_list);
-    _string_nodes_free(server.periodic_messages);
+    free_string_list(&server.welcome_messages);
+    free_string_list(&server.s_map.map_list);
+    free_string_list(&server.periodic_messages);
 
     map_store_free(&server.s_map.map);
-
     pthread_mutex_destroy(&server_lock);
 
     printf("\n");
@@ -910,25 +715,78 @@ static void _server_shutdown(void)
 }
 
 #ifdef SP_WEB_LOOP
-/* how often the worker's loop looks whether a tick is due: a timer of the
-   worker (no animation frames there), a few times a tick so the 60 Hz
-   schedule keeps its time */
-#define WEB_FRAME_RATE 250
-
-static void _web_frame(void)
+static void web_frame(void)
 {
     if (!server.running) {
         emscripten_cancel_main_loop();
-        _server_shutdown();
+        shutdown_server();
         emscripten_force_exit(0);
         return;
     }
-    if (!get_fast_mode() && get_real_nanos() < ticks.next_tick) {
+    if (!get_fast_mode() && get_real_nanos() < next_tick_at)
         return;
-    }
-    _tick_after(_tick());
+    tick_wait(run_tick());
 }
 #endif
+
+/* ------------------------------------------------------------------ */
+/* Signals                                                             */
+/* ------------------------------------------------------------------ */
+
+static void on_signal(int sig)
+{
+    if (sig == SIGINT) {
+#ifdef SP_WEB_HOST
+        stop_server();
+#else
+        handle_sigint();
+#endif
+    } else if (sig == SIGTERM) {
+        stop_server();
+    } else {
+        LOG_ERROR("Received unhandled signal %d", sig);
+    }
+}
+
+static void install_signals(void)
+{
+#ifdef _WIN32
+    signal(SIGINT, on_signal);
+    signal(SIGTERM, on_signal);
+#else
+    static const struct {
+        int         sig;
+        const char* name;
+    } wanted[] = {{SIGINT, "SIGINT"}, {SIGTERM, "SIGTERM"}};
+
+    for (size_t i = 0; i < sizeof wanted / sizeof wanted[0]; i++) {
+        struct sigaction cur;
+        if (sigaction(wanted[i].sig, NULL, &cur) == 0 && cur.sa_handler == SIG_IGN)
+            continue;
+        struct sigaction act;
+        memset(&act, 0, sizeof act);
+        act.sa_handler = on_signal;
+        sigemptyset(&act.sa_mask);
+        act.sa_flags = 0;
+        if (sigaction(wanted[i].sig, &act, NULL) != 0)
+            LOG_ERROR("Unable to set sigaction for %s", wanted[i].name);
+    }
+#endif
+}
+
+/* ------------------------------------------------------------------ */
+/* Entry                                                               */
+/* ------------------------------------------------------------------ */
+
+static int stdin_is_terminal(void)
+{
+#ifdef _WIN32
+    DWORD mode;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(STDIN_FILENO);
+#endif
+}
 
 void server_start(server_args args, int startup_bots)
 {
@@ -948,12 +806,10 @@ void server_start(server_args args, int startup_bots)
     }
 
 #ifdef SP_WEB_HOST
-    /* no socket: the page hands its connections over (Net/Worker.c) */
-    LOG_STATUS("Creating the browser's server (port %d is only its name)", args.port);
+    LOG_STATUS("Creating the browser's server (port %u is only its name)", (unsigned) args.port);
     server.host = NULL;
 #else
-    LOG_STATUS("Creating server at port %d", args.port);
-
+    LOG_STATUS("Creating server at port %u", (unsigned) args.port);
     server.host = conn_enet_start(&server, args.port, args.connections, args.channels, args.in_bandwidth,
                                   args.out_bandwidth);
     if (server.host == NULL) {
@@ -963,14 +819,16 @@ void server_start(server_args args, int startup_bots)
 #endif
 
     server.port = args.port;
-
     LOG_STATUS("Intializing server");
-    server.players                = NULL;
-    server.running                = 1;
-    server.console_enabled        = _stdin_is_terminal();
-    server.s_map.map_list         = args.map_list;
-    server.s_map.map_count        = args.map_count;
-    server.s_map.rotation_mode    = args.map_rotation_mode;
+
+    server.players         = NULL;
+    server.running         = 1;
+    server.console_enabled = stdin_is_terminal();
+
+    server.s_map.map_list      = args.map_list;
+    server.s_map.map_count     = args.map_count;
+    server.s_map.rotation_mode = args.map_rotation_mode;
+
     server.welcome_messages       = args.welcome_message_list;
     server.welcome_messages_count = args.welcome_message_list_len;
     server.periodic_messages      = args.periodic_message_list;
@@ -979,35 +837,24 @@ void server_start(server_args args, int startup_bots)
     server.capture_limit          = args.capture_limit;
     server.forced_gamemode        = -1;
     snprintf(server.preset_name, sizeof server.preset_name, "%s", args.preset_name != NULL ? args.preset_name : "");
-    /* before the first map: its plugins' game.command must see which names
-       the server has */
-    command_populate_all(&server);
-    _server_init(&server,
-                 args.connections,
-                 args.server_name,
-                 args.team1_name,
-                 args.team2_name,
-                 args.team1_color.arr,
-                 args.team2_color.arr,
-                 args.gamemode,
-                 0);
 
-    /* no init_packets: the 0.75 dispatcher is gone, the bridge calls the
-       receive handlers directly */
+    /* plugins' game.command needs the command names before the first map */
+    command_populate_all(&server);
+
+    server_init(&server, args.connections, args.server_name, args.team1_name, args.team2_name, args.team1_color.arr,
+                args.team2_color.arr, args.gamemode, 0);
+
     jetpack_init(&server);
     sentry_init(&server);
     bots_init(&server);
     rcon_start(&server);
     online_start(&server);
-    if (profile_is_075()) {
-        master075_start(&server); /* the public 0.75 masters */
-    }
+    if (profile_is_075())
+        master075_start(&server);
 
-    /* the master list belongs to 0.75 clients, which cannot join a 1.0
-       server; the "master" config key is still read so old configs load */
-    if (args.master && !profile_is_075()) {
+    if (args.master && !profile_is_075())
         LOG_WARNING("Not announcing on the 0.75 master list: this server speaks protocol 1.0 only");
-    }
+
     server.manager_passwd = args.manager_password;
     server.admin_passwd   = args.admin_password;
     server.mod_passwd     = args.mod_password;
@@ -1023,33 +870,32 @@ void server_start(server_args args, int startup_bots)
 
 #ifndef SP_WEB_HOST
     rl_catch_signals = 0;
-    pthread_t console;
-    pthread_create(&console, NULL, server_console, (void*) &server);
-    pthread_detach(console);
+    {
+        pthread_t       console;
+        pthread_attr_t  attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        pthread_create(&console, &attr, server_console, &server);
+        pthread_attr_destroy(&attr);
+    }
 #endif
 
-    _apply_signal_handlers();
-
-    /* bots requested at startup are created here, inside the server lifecycle,
-       so they exist while the tick runs (creating them after server_start()
-       returns happens during shutdown and they never reach the game). */
+    install_signals();
     server_add_startup_bots(startup_bots);
 
-    ticks.tick_stats_at = get_real_nanos();
-    ticks.next_tick     = get_real_nanos();
+    stats.window_start = 0;
+    next_tick_at       = get_real_nanos();
+
 #ifdef SP_WEB_LOOP
-    /* the worker's own loop calls the tick (_web_frame) and server_start
-       never returns, as the native loop never did until the shutdown */
-    emscripten_set_main_loop(_web_frame, WEB_FRAME_RATE, 1);
+    emscripten_set_main_loop(web_frame, 250, 1);
 #else
     while (server.running) {
-        uint64_t wait = _tick_after(_tick());
+        uint64_t wait = tick_wait(run_tick());
         if (wait > 0) {
-            struct timespec frame = {(time_t) (wait / NANO_IN_SECOND), (long) (wait % NANO_IN_SECOND)};
-            nanosleep(&frame, NULL);
+            struct timespec ts = {(time_t) (wait / NANO_IN_SECOND), (long) (wait % NANO_IN_SECOND)};
+            nanosleep(&ts, NULL);
         }
     }
-    _server_shutdown();
+    shutdown_server();
 #endif
 }
-

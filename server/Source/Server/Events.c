@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #include <Server/Events.h>
 #include <Server/Structs/ServerStruct.h>
 

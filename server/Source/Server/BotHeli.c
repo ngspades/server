@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Bots fly helicopters and shoot at them (BotHeli.h). A bot uses the
  * helicopter the way a client does: `use` (mount_use) to board and to leave,

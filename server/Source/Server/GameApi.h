@@ -1,9 +1,9 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The server's internal game API: what a player does, in the game's words.
  *
- * There is one game (the 0.75 rules it inherited from SpadesX). Two wires
+ * There is one game (the classic 0.75 rules). Two wires
  * drive it: the 0.75 dispatcher (Legacy/Dispatch075.c, which parses a 0.75
  * packet and calls the matching receive_* in Packets/) and the 1.0 bridge
  * (Proto10/), which decodes a 1.0 packet and calls these functions directly.

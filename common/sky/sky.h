@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	The time of day and the weather of protocol 1.0, the ideas of the
 	aosprotocol specification's Daytime and Weather extension

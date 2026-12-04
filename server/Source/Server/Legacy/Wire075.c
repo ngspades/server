@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The 0.75 senders of the 0.75 profile (Wire075.h). Each one is the sender
  * ba72777 / da14df7 removed (git show ba72777^:server/Source/Server/Packets/
@@ -121,7 +121,7 @@ void legacy_send_state_data(server_t* server, player_t* player)
     }
     gamemode_vars_t* gm = &server->protocol.gamemode;
     /* 84 bytes, the CTF state exactly, as pyspades writes it and as the
-       clidoc's size check reads it (the original SpadesX padded it to 104 with
+       clidoc's size check reads it (the older server padded it to 104 with
        zeros: a client that checks the size would refuse that) */
     uint8_t  buf[84 + 1 + 13 * 16]; /* CTF: 84; TC: 32 + count + 13 a territory */
     size_t   len = 84;

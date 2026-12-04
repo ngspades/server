@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     Fighting: aim and fire, reloads, phases (cover, dodge, assault), the
     shotgun's wait, the spade up close, grenades, the snap shot layer and the

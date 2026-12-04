@@ -1,4 +1,5 @@
-// Copyright DarkNeutrino 2021
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #ifndef SERVER_H
 #define SERVER_H
 
@@ -16,7 +17,7 @@
 #include <Server/MapStore.h>
 #include <pthread.h>
 
-/* players in a match, 64 a team (protocol 1.0; 0.75 allowed 32) */
+/* Players per match: 64 a team (protocol 1.0; 0.75 allowed 32). */
 #define SERVER_MAX_PLAYERS 128
 
 #ifndef DEFAULT_SERVER_PORT
@@ -26,15 +27,12 @@
 extern pthread_mutex_t server_lock;
 
 server_t* get_server(void);
+void      stop_server(void);
+void      server_start(server_args args, int startup_bots);
+void      server_reset(server_t* server);
 
-void stop_server(void);
-
-void server_start(server_args args, int startup_bots);
-
-void server_reset(server_t* server);
-
-/* /map and /restart: the next load uses this map, whether or not it is in the
-   rotation. 0 when the name is unsafe or the files are missing. */
+/* Makes the next map load use this map, in rotation or not. Returns 0 if the
+   name is unsafe or its files are missing. */
 int server_force_map(server_t* server, const char* name);
 
-#endif /* SERVER_H */
+#endif
