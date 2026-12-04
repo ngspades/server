@@ -2,23 +2,23 @@
 # Add sources
 #
 
-set(SPADESX_SOURCES
+set(SERVER_MAIN_SOURCES
     Main.c
 )
 
-target_sources(SpadesX
+target_sources(ngserver
     PRIVATE
-        ${SPADESX_SOURCES}
+        ${SERVER_MAIN_SOURCES}
 )
 
-target_compile_features(SpadesX
+target_compile_features(ngserver
     PRIVATE
         c_std_11
 )
 
-add_library(SpadesXCommon INTERFACE)
+add_library(ServerCommon INTERFACE)
 
-target_include_directories(SpadesXCommon
+target_include_directories(ServerCommon
     INTERFACE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${PROJECT_SOURCE_DIR}/Extern
@@ -33,7 +33,7 @@ add_subdirectory(Server)
 
 target_link_libraries(Server
     PRIVATE
-        SpadesXCommon
+        ServerCommon
         Util
         vxl
 )

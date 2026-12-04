@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The sentry gun's size and reach, shared by the server (it places it, hits
  * it, and its shots come from that box: server/Source/Server/Proto10/

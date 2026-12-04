@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	The game modes a player can choose and their built-in maps, shared by the
 	client (the mode and map picker, the command line it starts the server

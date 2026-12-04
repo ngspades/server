@@ -1,9 +1,9 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * A small, independent implementation of the shared-bridge idea in
  * BattleSpades (AGPL-3.0). It is not a copy of that code, which cannot be
- * merged into this GPL-3.0 tree; it follows the behaviour described in its
+ * merged into this MIT tree; it follows the behaviour described in its
  * docs with this server's own block action and planner.
  */
 

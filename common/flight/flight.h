@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Powered flight, shared by the client prediction (the client's player.c) and
  * the server simulation (server/Source/Util/Physics.c), so both integrate the

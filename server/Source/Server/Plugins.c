@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #include <Server/Plugins.h>
 #include <Server/Proto10/Crates.h>
 #include <Server/Profile.h>

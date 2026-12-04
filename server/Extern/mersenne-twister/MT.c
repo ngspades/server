@@ -5,7 +5,7 @@
  * from the generator this replaces so a seed gives the same sequence the
  * server always had (checked against it on 5700 outputs, seeded and not).
  *
- * Copyright (c) 2026 ngspades contributors, GPL-3.0-or-later.
+ * Copyright (c) 2026 ngspades contributors, MIT.
  */
 
 #include <mersenne-twister/MT.h>

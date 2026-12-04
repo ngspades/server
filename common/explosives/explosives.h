@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The Marksman's landmine and the Miner's dynamite: the boxes a shot meets and
  * the dynamite's fuse. Shared by the server

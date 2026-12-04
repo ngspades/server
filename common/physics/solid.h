@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Solid players: in a mode that asks for it (the server's GM_RULE_SOLID_PLAYERS,
  * Plant the Bomb) one living body cannot walk into another. Ace of Spades lets

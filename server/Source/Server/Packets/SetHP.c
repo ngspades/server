@@ -1,94 +1,93 @@
-#include <Server/Plugins.h>
-#include <Server/Legacy/Ext075.h>
-#include <Server/Legacy/Wire075.h>
-#include <Server/Profile.h>
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #include <Server/Assists.h>
-#include <Util/Nanos.h>
-#include <Server/Gamemodes/Gamemode.h>
-#include <Server/Packets/Packets.h>
 #include <Server/Bots.h>
 #include <Server/Conduct.h>
-#include <Server/SpawnProtect.h>
 #include <Server/EventLog.h>
+#include <Server/Gamemodes/Gamemode.h>
+#include <Server/Legacy/Ext075.h>
+#include <Server/Legacy/Wire075.h>
+#include <Server/Packets/Packets.h>
+#include <Server/Plugins.h>
+#include <Server/Profile.h>
 #include <Server/Proto10/Bridge.h>
 #include <Server/Server.h>
+#include <Server/SpawnProtect.h>
+#include <Util/Nanos.h>
 
-void send_set_hp(server_t*  server,
-                 player_t*  player,
-                 player_t*  player_hit,
-                 long       hp_chnage,
-                 uint8_t    type_of_damage,
-                 uint8_t    kill_reason,
-                 uint8_t    respawn_time,
-                 uint8_t    is_grenade,
-                 vector3f_t position)
+void send_set_hp(server_t* server, player_t* player, player_t* player_hit, long hp_chnage, uint8_t type_of_damage,
+                 uint8_t kill_reason, uint8_t respawn_time, uint8_t is_grenade, vector3f_t position)
 {
+    player_t* attacker = player;
+    player_t* victim   = player_hit;
+    long      amount   = hp_chnage;
+    int       self     = attacker->id == victim->id;
+    int       weapon   = type_of_damage != 0;
 
-    if (server->protocol.num_players == 0 || player_hit->team == TEAM_SPECTATOR ||
-        (!player->allow_team_killing && player->team == player_hit->team && player->id != player_hit->id))
-    {
+    if (server->protocol.num_players == 0 || victim->team == TEAM_SPECTATOR) {
         return;
     }
-    /* a fresh spawn: enemy fire is refused, environmental damage is not */
-    if (player != player_hit && type_of_damage != 0 && player->team != player_hit->team &&
-        spawnprotect_active(player_hit))
-    {
-        evt_log(player, "hit_refused", "target=%s why=spawn_protect", player_hit->name);
+    if (!attacker->allow_team_killing && attacker->team == victim->team && !self) {
         return;
     }
-    /* a grenade already thrown (every explosion passes is_grenade) kills
-       after its thrower died: it needs no living attacker. A thrower that
-       left is no attacker any more (its slot is about to be freed) */
-    int attacker_acts = player->alive || (is_grenade && player->state != STATE_DISCONNECTED);
-    if ((player->allow_killing && server->global_ak && attacker_acts) || type_of_damage == 0) {
-        if (!player->alive && type_of_damage != 0) {
-            evt_log(player, "grenade", "action=dead_thrower_hit victim=%s damage=%ld", player_hit->name, hp_chnage);
-        }
-        hp_chnage = gamemode_hit_damage(server, player, player_hit, hp_chnage, kill_reason);
-        if (hp_chnage > 0 && !plugins_on_damage(server, player, player_hit, &hp_chnage, kill_reason)) {
-            return;
-        }
-        if (hp_chnage > player_hit->hp) {
-            hp_chnage = player_hit->hp;
-        }
-        player_hit->hp -= hp_chnage;
-        if (hp_chnage > 0) {
-            if (player != player_hit) {
-                player->hits++;
-            }
-            conduct_on_damage(server, player, player_hit, hp_chnage);
-            player_hit->hurt_at = get_nanos();
-            bots_on_damage(server, player, player_hit);
-            assists_on_damage(player, player_hit, hp_chnage);
-        }
-        evt_damage(player, player_hit, hp_chnage, type_of_damage);
-        /* the ZeroSpades damage number, a killing blow too; no attacker for
-           a fall, the water or the boundary */
-        if (profile_is_075() && hp_chnage != 0) {
-            ext075_on_damage(server, (type_of_damage == 0 || player == player_hit) ? NULL : player, player_hit,
-                             (int) hp_chnage);
-        }
-        if (player_hit->hp < 0)
-            player_hit->hp = 0;
 
-        else if (player_hit->hp > 100)
-            player_hit->hp = 100;
+    /* environment damage is never stopped by spawn protection */
+    if (!self && weapon && attacker->team != victim->team && spawnprotect_active(victim)) {
+        evt_log(attacker, "hit_refused", "target=%s why=spawn_protect", victim->name);
+        return;
+    }
 
-        if (player_hit->hp == 0) {
-            send_kill_action_packet(server, player, player_hit, kill_reason, respawn_time, 0);
-            return;
+    /* a thrown grenade still kills after its thrower died, not after it left */
+    int attacker_acts = attacker->alive || (is_grenade && attacker->state != STATE_DISCONNECTED);
+    if (!((attacker->allow_killing && server->global_ak && attacker_acts) || !weapon)) {
+        return;
+    }
+
+    if (!attacker->alive && weapon) {
+        evt_log(attacker, "grenade", "action=dead_thrower_hit victim=%s damage=%ld", victim->name, amount);
+    }
+
+    /* mode scaling, then the plugin (which may veto or rewrite) */
+    amount = gamemode_hit_damage(server, attacker, victim, amount, kill_reason);
+    if (amount > 0 && !plugins_on_damage(server, attacker, victim, &amount, kill_reason)) {
+        return;
+    }
+
+    if (amount > victim->hp) {
+        amount = victim->hp;
+    }
+    victim->hp -= (int) amount;
+
+    if (amount > 0) {
+        if (!self) {
+            attacker->hits++;
         }
+        conduct_on_damage(server, attacker, victim, amount);
+        victim->hurt_at = get_nanos();
+        bots_on_damage(server, attacker, victim);
+        assists_on_damage(attacker, victim, amount);
+    }
+    evt_damage(attacker, victim, amount, type_of_damage);
 
-        else if (player_hit->hp > 0 && player_hit->hp < 100)
-        {
-            if (profile_is_075()) {
-                legacy_send_set_hp(player, player_hit, type_of_damage, is_grenade, position);
-                ext075_player_changed(server, player_hit);
-                return;
-            }
-            /* kill reason 1 is the 0.75 headshot (Hit.c) */
-            proto10_bridge_damage(
-                server, player, player_hit, hp_chnage, type_of_damage, is_grenade, kill_reason, position);
+    if (profile_is_075() && amount != 0) {
+        ext075_on_damage(server, (weapon && !self) ? attacker : NULL, victim, (int) amount);
+    }
+
+    if (victim->hp < 0) {
+        victim->hp = 0;
+    } else if (victim->hp > 100) {
+        victim->hp = 100;
+    }
+
+    if (victim->hp == 0) {
+        send_kill_action_packet(server, attacker, victim, kill_reason, respawn_time, 0);
+    } else if (victim->hp < 100) {
+        if (profile_is_075()) {
+            legacy_send_set_hp(attacker, victim, type_of_damage, is_grenade, position);
+            ext075_player_changed(server, victim);
+        } else {
+            proto10_bridge_damage(server, attacker, victim, amount, type_of_damage, is_grenade, kill_reason,
+                                  position);
         }
     }
 }

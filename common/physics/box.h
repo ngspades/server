@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The player's box and the one block step, shared by the server's physics
  * (server/Source/Util/Physics.c, physics_box_clip_move) and the client's

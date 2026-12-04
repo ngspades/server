@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * What a class's figures mean, shared by the server's physics
  * (server/Source/Server/Classes.c, which the movers and the bots call) and

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The browser's server (SP_WEB_HOST, cmake/web.cmake) leaves out what opens
  * a socket or calls out: ENet's host, libdatachannel and the master (ngnet's

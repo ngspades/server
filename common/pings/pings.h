@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	What a ping says. The client's ring of phrases (the client's quickchat.c)
 	has a ring whose slices mark the place under the crosshair for the

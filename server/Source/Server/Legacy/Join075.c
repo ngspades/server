@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The 0.75 join (docs/plan-075-server.md 8.2), from ba72777^'s Player.c
  * on_player_update and MapStart.c / MapChunk.c / StateData.c:

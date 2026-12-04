@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The helicopter: its size, health and flight, shared by the server (it
  * simulates every helicopter from its pilot's input and is authoritative:

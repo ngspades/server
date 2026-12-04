@@ -1,25 +1,33 @@
-#include <Server/Structs/PlayerStruct.h>
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+#include <Util/Checks/PlayerChecks.h>
+#include <Util/Enums.h>
 #include <math.h>
+
+/* Horizontal radius, in blocks, inside which players are relevant to each other. */
+#define VISIBILITY_RADIUS 132
 
 uint8_t player_to_player_visibile(player_t* player, player_t* player2)
 {
-    float distance = 0;
-    distance       = sqrt(fabs(pow((player->movement.position.x - player2->movement.position.x), 2)) +
-                    fabs(pow((player->movement.position.y - player2->movement.position.y), 2)));
+    float dx   = player->movement.position.x - player2->movement.position.x;
+    float dy   = player->movement.position.y - player2->movement.position.y;
+    float dist = sqrtf(dx * dx + dy * dy);
+
     if (player->team == TEAM_SPECTATOR) {
         return 1;
-    } else if (distance >= 132) {
-        return 0;
-    } else {
-        return 1;
     }
+    return dist < VISIBILITY_RADIUS ? 1 : 0;
 }
 
 uint8_t is_past_join_screen(player_t* player)
 {
-    if (player->state == STATE_SPAWNING || player->state == STATE_WAITING_FOR_RESPAWN || player->state == STATE_READY) {
-        return 1;
-    } else {
-        return 0;
+    switch (player->state) {
+        case STATE_SPAWNING:
+        case STATE_WAITING_FOR_RESPAWN:
+        case STATE_READY:
+            return 1;
+        default:
+            return 0;
     }
 }

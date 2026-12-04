@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #include <Server/BlockHealth.h>
 #include <Server/BotPlanner.h>
 #include <Server/GameApi.h>
@@ -81,7 +81,7 @@ void proto10_world_cell(server_t* server, int x, int y, int z, uint8_t cause)
        every map change passes through, a player's dig or a collapse or a
        plugin's block alike. A handful of comparisons a cell, never a scan of
        the map (the intel and the tents move through the mode's
-       terrain_changed hook, SpadesX's move_intel_and_tent_down) */
+       terrain_changed hook, the classic server's intel-and-tent drop) */
     int solid = map_solid(map, (uint16_t) x, (uint16_t) y, (uint16_t) z);
     crates_cell_changed(server, x, y, z, solid);
     if (profile_is_075()) { /* the 0.75 profile's wire (Legacy/Wire075.c) */

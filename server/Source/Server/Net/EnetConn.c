@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #include <Server/Net/EnetConn.h>
 #include <Server/EventLog.h>
 #include <Server/Ping.h>

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Tests for common/proto10: golden vectors from docs/protocol-1.0.md, round
  * trips for every packet, the reference defects D1-D5, malformed input and a

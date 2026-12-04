@@ -37,7 +37,7 @@ mkdir -p "$dir/Resources/maps" "$dir/Resources/plugins"
 cp "$build/$server$exe" "$dir/"
 cp "$root/server/Resources/config.toml" "$root/server/Resources/config-075.toml" "$dir/Resources/"
 cp "$root/server/Resources/plugins/README.md" "$root/server/Resources/plugins/server_tools.lua" "$dir/Resources/plugins/"
-# the GPL travels with the binary
+# the licence travels with the binary
 cp "$root/LICENSE" "$dir/LICENSE"
 
 # the ports the README names, read from the configs it ships: a config's

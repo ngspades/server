@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     The way to a goal: the planned way (BotPlanner.c) followed step by step,
     the fallback that makes its own way, water, and turning the body toward

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     Blocks and the spade: putting and digging cells through the same packet
     handlers as a player, the server's block rate, walls and pillars.

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     The bots' shared internals: the per bot state (bot_ai_t), the tuning
     constants and the functions one part of the AI calls in another

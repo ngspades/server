@@ -1,10 +1,11 @@
-#ifndef MOVEMENTSTRUCT_H
-#define MOVEMENTSTRUCT_H
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+#pragma once
 
 #include <Util/Types.h>
 
-typedef struct movement
-{
+typedef struct movement {
     vector3f_t position;
     vector3f_t prev_position;
     vector3f_t prev_legit_pos;
@@ -16,11 +17,8 @@ typedef struct movement
     vector3f_t previous_orientation;
 } movement_t;
 
-typedef struct orientation
-{
+typedef struct orientation {
     vector3f_t forward;
     vector3f_t strafe;
     vector3f_t height;
 } orientation_t;
-
-#endif

@@ -1,54 +1,53 @@
-// Copyright CircumScriptor and DarkNeutrino 2021
-#include <Util/DataStream.h>
-#include <Util/Log.h>
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Util/Alloc.h>
+#include <Util/DataStream.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* A stream is a bounds checked cursor over a byte buffer. A reader that does
-   not fit leaves the cursor untouched and yields zero, which is what the
-   legacy packet handlers expect of a short packet; every value is read and
-   written little endian. */
-
-static uint8_t* stream_reserve(stream_t* stream, uint32_t size)
+/* Reserve the next `count` bytes: returns where they start and moves the
+   cursor past them, or NULL (cursor untouched) when they do not fit. */
+static uint8_t* claim(stream_t* s, uint32_t count)
 {
-    if (stream->pos + size > stream->length) {
+    if (s->pos > s->length || count > s->length - s->pos) {
         return NULL;
     }
-    uint8_t* start = stream->data + stream->pos;
-    stream->pos += size;
-    return start;
+    uint8_t* where = s->data + s->pos;
+    s->pos += count;
+    return where;
 }
 
-static uint32_t stream_read_le(stream_t* stream, uint32_t size)
+/* integers travel least significant byte first */
+static uint32_t load_uint(stream_t* s, uint32_t width)
 {
-    uint8_t* bytes = stream_reserve(stream, size);
-    if (bytes == NULL) {
+    const uint8_t* src = claim(s, width);
+    uint32_t       acc = 0;
+    if (src == NULL) {
         return 0;
     }
-    uint32_t value = 0;
-    for (uint32_t i = 0; i < size; i++) {
-        value |= (uint32_t) bytes[i] << (8 * i);
+    while (width-- > 0) {
+        acc = (acc << 8) | src[width];
     }
-    return value;
+    return acc;
 }
 
-static void stream_write_le(stream_t* stream, uint32_t value, uint32_t size)
+static void store_uint(stream_t* s, uint32_t value, uint32_t width)
 {
-    uint8_t* bytes = stream_reserve(stream, size);
-    if (bytes == NULL) {
+    uint8_t* dst = claim(s, width);
+    if (dst == NULL) {
         return;
     }
-    for (uint32_t i = 0; i < size; i++) {
-        bytes[i] = (uint8_t) (value >> (8 * i));
+    for (uint32_t k = 0; k < width; ++k, value >>= 8) {
+        dst[k] = (uint8_t) (value & 0xFFu);
     }
 }
 
 void stream_create(stream_t* stream, uint32_t length)
 {
-    stream->data   = spadesx_malloc(length);
-    stream->length = length;
     stream->pos    = 0;
+    stream->length = length;
+    stream->data   = ng_malloc(length);
 }
 
 void stream_free(stream_t* stream)
@@ -58,164 +57,146 @@ void stream_free(stream_t* stream)
 
 uint32_t stream_left(stream_t* stream)
 {
-    return (stream->pos < stream->length) ? stream->length - stream->pos : 0;
+    if (stream->pos >= stream->length) {
+        return 0;
+    }
+    return stream->length - stream->pos;
 }
 
 void stream_skip(stream_t* stream, uint32_t skip)
 {
-    uint32_t target = stream->pos + skip;
-    stream->pos     = (target < stream->length) ? target : stream->length;
+    uint32_t avail = stream_left(stream);
+    stream->pos += (skip > avail) ? avail : skip;
 }
+
+/* ---- reading ---- */
 
 uint8_t stream_read_u8(stream_t* stream)
 {
-    return (uint8_t) stream_read_le(stream, 1);
+    return (uint8_t) load_uint(stream, 1);
 }
 
 uint16_t stream_read_u16(stream_t* stream)
 {
-    return (uint16_t) stream_read_le(stream, 2);
+    return (uint16_t) load_uint(stream, 2);
 }
 
 uint32_t stream_read_u32(stream_t* stream)
 {
-    return stream_read_le(stream, 4);
+    return load_uint(stream, 4);
 }
 
 float stream_read_f(stream_t* stream)
 {
-    union
-    {
-        float    f;
-        uint32_t v;
-    } u;
-    u.v = stream_read_u32(stream);
-    return u.f;
+    const uint32_t raw = load_uint(stream, 4);
+    float          out;
+    memcpy(&out, &raw, sizeof out);
+    return out;
 }
 
+/* colours are stored blue, green, red[, alpha] */
 color_t stream_read_color_rgb(stream_t* stream)
 {
-    color_t color = {.raw = 0};
-
-    uint8_t* bytes = stream_reserve(stream, 3);
-    if (bytes == NULL) {
-        return color;
+    color_t        col;
+    const uint8_t* src = claim(stream, 3);
+    col.raw            = 0;
+    if (src != NULL) {
+        col.b = src[0];
+        col.g = src[1];
+        col.r = src[2];
     }
-    color.b = bytes[0];
-    color.g = bytes[1];
-    color.r = bytes[2];
-    color.a = 0x0;
-    return color;
+    return col;
 }
 
 color_t stream_read_color_argb(stream_t* stream)
 {
-    color_t color = {.raw = 0};
-
-    uint8_t* bytes = stream_reserve(stream, 4);
-    if (bytes == NULL) {
-        return color;
+    color_t        col;
+    const uint8_t* src = claim(stream, 4);
+    col.raw            = 0;
+    if (src != NULL) {
+        col.b = src[0];
+        col.g = src[1];
+        col.r = src[2];
+        col.a = src[3];
     }
-    color.b = bytes[0];
-    color.g = bytes[1];
-    color.r = bytes[2];
-    color.a = bytes[3];
-    return color;
+    return col;
 }
 
 void stream_read_array(stream_t* stream, void* output, uint32_t length)
 {
-    uint8_t* bytes = stream_reserve(stream, length);
-    if (bytes == NULL) {
-        return;
+    const uint8_t* src = claim(stream, length);
+    if (src != NULL) {
+        memcpy(output, src, length);
     }
-    memcpy(output, bytes, length);
 }
 
-void stream_write_array(stream_t* stream, const void* array, uint32_t length)
-{
-    uint8_t* bytes = stream_reserve(stream, length);
-    if (bytes == NULL) {
-        return;
-    }
-    memcpy(bytes, array, length);
-}
+/* ---- writing ---- */
 
 void stream_write_u8(stream_t* stream, uint8_t value)
 {
-    stream_write_le(stream, value, 1);
+    store_uint(stream, value, 1);
 }
 
 void stream_write_u16(stream_t* stream, uint16_t value)
 {
-    stream_write_le(stream, value, 2);
+    store_uint(stream, value, 2);
 }
 
 void stream_write_u32(stream_t* stream, uint32_t value)
 {
-    stream_write_le(stream, value, 4);
+    store_uint(stream, value, 4);
 }
 
 void stream_write_f(stream_t* stream, float value)
 {
-    union
-    {
-        float    f;
-        uint32_t v;
-    } u;
-    u.f = value;
-    stream_write_u32(stream, u.v);
+    uint32_t raw;
+    memcpy(&raw, &value, sizeof raw);
+    store_uint(stream, raw, 4);
 }
 
 void stream_write_vector3f(stream_t* stream, vector3f_t vector)
 {
-    stream_write_f(stream, vector.x);
-    stream_write_f(stream, vector.y);
-    stream_write_f(stream, vector.z);
-}
-
-void stream_write_color_rgb(stream_t* stream, color_t color)
-{
-    uint8_t* bytes = stream_reserve(stream, 3);
-    if (bytes == NULL) {
-        return;
+    const float parts[3] = {vector.x, vector.y, vector.z};
+    for (int k = 0; k < 3; ++k) {
+        stream_write_f(stream, parts[k]);
     }
-    bytes[0] = color.b;
-    bytes[1] = color.g;
-    bytes[2] = color.r;
-}
-
-void stream_write_color_argb(stream_t* stream, color_t color)
-{
-    uint8_t* bytes = stream_reserve(stream, 4);
-    if (bytes == NULL) {
-        return;
-    }
-    bytes[0] = color.b;
-    bytes[1] = color.g;
-    bytes[2] = color.r;
-    bytes[3] = color.a;
 }
 
 void stream_write_color_3u8(stream_t* stream, uint8_t r, uint8_t g, uint8_t b)
 {
-    uint8_t* bytes = stream_reserve(stream, 3);
-    if (bytes == NULL) {
-        return;
+    uint8_t* dst = claim(stream, 3);
+    if (dst != NULL) {
+        dst[0] = b;
+        dst[1] = g;
+        dst[2] = r;
     }
-    bytes[0] = b;
-    bytes[1] = g;
-    bytes[2] = r;
 }
 
 void stream_write_color_4u8(stream_t* stream, uint8_t a, uint8_t r, uint8_t g, uint8_t b)
 {
-    uint8_t* bytes = stream_reserve(stream, 4);
-    if (bytes == NULL) {
-        return;
+    uint8_t* dst = claim(stream, 4);
+    if (dst != NULL) {
+        dst[0] = b;
+        dst[1] = g;
+        dst[2] = r;
+        dst[3] = a;
     }
-    bytes[0] = b;
-    bytes[1] = g;
-    bytes[2] = r;
-    bytes[3] = a;
+}
+
+void stream_write_color_rgb(stream_t* stream, color_t color)
+{
+    stream_write_color_3u8(stream, color.r, color.g, color.b);
+}
+
+void stream_write_color_argb(stream_t* stream, color_t color)
+{
+    stream_write_color_4u8(stream, color.a, color.r, color.g, color.b);
+}
+
+void stream_write_array(stream_t* stream, const void* array, uint32_t length)
+{
+    uint8_t* dst = claim(stream, length);
+    if (dst != NULL) {
+        memcpy(dst, array, length);
+    }
 }

@@ -277,7 +277,7 @@ target_sources(Server
         ${SERVER_HEADERS}
 )
 
-target_link_libraries(Server PRIVATE SpadesXCommon Util ngmap ${SERVER_NET_LIBS})
+target_link_libraries(Server PRIVATE ServerCommon Util ngmap ${SERVER_NET_LIBS})
 
 # its own unit: added to a unity batch it moved Plugins.c in with MapMeta.c,
 # whose static names clash

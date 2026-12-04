@@ -61,7 +61,7 @@ target_sources(Util
 
 target_link_libraries(Util
     PUBLIC
-        SpadesXCommon
+        ServerCommon
     PRIVATE
         z # zlib
         vxl

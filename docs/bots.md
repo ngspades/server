@@ -275,7 +275,7 @@ the ordinary block action (reach, support, rate and the player's wallet).
   fortifications below; the full BattleSpades layer also has breach tunnels
   and single-bot sniper outposts, which are still open.
 - **Licence:** BattleSpades is AGPL-3.0, which cannot be merged into this
-  GPL-3.0 tree. This is an independent, much smaller implementation of the
+  MIT tree. This is an independent, much smaller implementation of the
   same behaviour (read from its design notes, not copied code); do not paste
   its source here.
 

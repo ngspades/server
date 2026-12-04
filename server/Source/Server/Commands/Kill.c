@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/Commands/Commands.h>
 #include <Server/Packets/Packets.h>
 #include <Server/ParseConvert.h>
@@ -7,70 +10,77 @@
 #include <Util/Notice.h>
 #include <uthash/uthash.h>
 
-/* a body that may be killed: one that finished joining and is in a team */
-static uint8_t killable(player_t* player)
-{
-    return is_past_join_screen(player) && player->team != TEAM_SPECTATOR;
-}
+/* permission level that lets someone kill other players */
+enum { PERM_KILL_OTHERS = 30 };
 
-/* /kill all: every team player still standing */
-static void kill_everyone(server_t* server, command_args_t arguments)
+static int killable(player_t* candidate)
 {
-    int       count = 0;
-    player_t *player, *tmp;
-    HASH_ITER(hh, server->players, player, tmp)
-    {
-        if (killable(player) && player->hp > 0) {
-            send_kill_action_packet(server, player, player, 0, 5, 0);
-            count++;
-        }
+    if (!is_past_join_screen(candidate)) {
+        return 0;
     }
-    send_server_notice(arguments.player, arguments.console, "Killed %i players.", count);
+    return candidate->team != TEAM_SPECTATOR;
 }
 
+static void slay(server_t* server, player_t* victim)
+{
+    send_kill_action_packet(server, victim, victim, 0, 5, 0);
+}
+
+static int slay_everyone(server_t* server)
+{
+    int       slain = 0;
+    player_t *cur, *nxt;
+    HASH_ITER(hh, server->players, cur, nxt)
+    {
+        if (!killable(cur) || cur->hp <= 0) {
+            continue;
+        }
+        slay(server, cur);
+        slain++;
+    }
+    return slain;
+}
+
+/* /kill [all | #id ...]: yourself (anyone) or others (staff) */
 void cmd_kill(void* p_server, command_args_t arguments)
 {
     server_t* server = (server_t*) p_server;
 
     if (arguments.argc == 1) {
-        /* our own body: a console has none */
         if (arguments.console) {
             LOG_INFO("You cannot use this command without arguments from console");
-            return;
+        } else {
+            slay(server, arguments.player);
         }
-        send_kill_action_packet(server, arguments.player, arguments.player, 0, 5, 0);
         return;
     }
-
-    if (!player_has_permission(server, arguments.player, arguments.console, 30)) {
+    if (!player_has_permission(server, arguments.player, arguments.console, PERM_KILL_OTHERS)) {
         send_server_notice(arguments.player, arguments.console, "You have no permission to use this command.");
         return;
     }
-
     if (strcmp(arguments.argv[1], "all") == 0) {
-        kill_everyone(server, arguments);
+        int total = slay_everyone(server);
+        send_server_notice(arguments.player, arguments.console, "Killed %i players.", total);
         return;
     }
 
-    for (uint32_t i = 1; i < arguments.argc; i++) {
-        uint8_t id = 0;
-        if (!parse_player(arguments.argv[i], &id, NULL) || id > server->protocol.max_players) {
-            send_server_notice(arguments.player, arguments.console, "Invalid player \"%s\"!", arguments.argv[i]);
+    uint32_t idx = 1;
+    while (idx < arguments.argc) {
+        const char* text = arguments.argv[idx++];
+        uint8_t     pid  = 0;
+        if (!parse_player((char*) text, &pid, NULL) || pid > server->protocol.max_players) {
+            send_server_notice(arguments.player, arguments.console, "Invalid player \"%s\"!", text);
             return;
         }
-
-        player_t* player;
-        HASH_FIND(hh, server->players, &id, sizeof(id), player);
-        if (player == NULL) {
-            send_server_notice(
-            arguments.player, arguments.console, "Player %hhu does not exist or is already dead", id);
+        player_t* victim = NULL;
+        HASH_FIND(hh, server->players, &pid, sizeof(uint8_t), victim);
+        if (victim == NULL) {
+            send_server_notice(arguments.player, arguments.console, "Player %hhu does not exist or is already dead", pid);
             return;
         }
-        /* a spectator or a body still joining is left alone, quietly */
-        if (!killable(player)) {
-            continue;
+        if (killable(victim)) {
+            slay(server, victim);
+            send_server_notice(arguments.player, arguments.console, "Killing player #%i...", (int) pid);
         }
-        send_kill_action_packet(server, player, player, 0, 5, 0);
-        send_server_notice(arguments.player, arguments.console, "Killing player #%i...", id);
     }
 }

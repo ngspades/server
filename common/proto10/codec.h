@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Protocol 1.0 packet codec, shared by the client and the server.
  * See docs/protocol-1.0.md sections 5 to 10 and 12.2.

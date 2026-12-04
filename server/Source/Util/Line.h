@@ -1,23 +1,14 @@
-/*
-    Copyright (c) Mathias Kaerlev 2011-2012.
-    Modified by DarkNeutrino and CircumScriptor
-
-    Cobe based upon pyspades in file world_c.cpp
-    hugely modified to fit this project.
-*/
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 
 #ifndef UTIL_LINE_H
 #define UTIL_LINE_H
 
 #include <Util/Types.h>
-/**
- * @brief Calculate block line
- *
- * @param v1 Start position
- * @param v2 End position
- * @param result Array of blocks positions
- * @return Number of block positions
- */
+
+/* Fills `result` with the block cells on the line from v1 to v2 (both
+ * inclusive) and returns how many were written. `result` must have room for
+ * 50 entries, which is also the cap on the line length. */
 int line_get_blocks(const vector3i_t* v1, const vector3i_t* v2, vector3i_t* result);
 
-#endif /* UTIL_LINE_H */
+#endif

@@ -1,80 +1,92 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/Plugins.h>
 #include <Server/Server.h>
 #include <Util/Log.h>
 #include <Util/Notice.h>
 #include <ctype.h>
+#include <string.h>
 
-/* the role the player named, from the list init_player gave it; NULL when
-   the list has no role of that name */
-static const permissions_t* _role_named(player_t* player, const char* name)
+#define ROLE_COUNT(pl) (sizeof((pl)->role_list) / sizeof((pl)->role_list[0]))
+
+static void lowercase_in_place(char* text)
 {
-    for (size_t i = 0; i < sizeof player->role_list / sizeof(permissions_t); ++i) {
-        if (strcmp(name, player->role_list[i].access_level) == 0) {
-            return &player->role_list[i];
+    for (; *text != '\0'; text++) {
+        *text = (char) tolower((unsigned char) *text);
+    }
+}
+
+static const permissions_t* find_role(const player_t* player, const char* name)
+{
+    const permissions_t* hit = NULL;
+    for (size_t n = 0; hit == NULL && n < ROLE_COUNT(player); n++) {
+        if (!strcmp(player->role_list[n].access_level, name)) {
+            hit = &player->role_list[n];
         }
     }
-    return NULL;
+    return hit;
 }
 
-/* a role is on only when the server set it a password and the player's
-   matches: an empty password disables the role, as it always has */
-static uint8_t _password_matches(const permissions_t* role, const char* password)
+/* an empty configured password disables the role */
+static int password_accepted(const permissions_t* role, const char* given)
 {
-    const char* expected = *role->access_password;
-    return expected[0] != '\0' && strcmp(password, expected) == 0;
+    const char* wanted = *role->access_password;
+    if (*wanted == '\0') {
+        return 0;
+    }
+    return strcmp(given, wanted) == 0;
 }
 
+/* /login <role> <password> */
 void cmd_login(void* p_server, command_args_t arguments)
 {
-    (void) p_server;
+    server_t* server = (server_t*) p_server;
+    player_t* player = arguments.player;
+
     if (arguments.console) {
         LOG_INFO("You cannot use this command from console");
         return;
     }
-    if (arguments.player->permissions != 0) {
-        send_server_notice(arguments.player, arguments.console, "You are already logged in");
+    if (player->permissions != 0) {
+        send_server_notice(player, arguments.console, "You are already logged in");
         return;
     }
     if (arguments.argc != 3) {
-        send_server_notice(arguments.player, arguments.console, "Incorrect number of arguments to login");
+        send_server_notice(player, arguments.console, "Incorrect number of arguments to login");
         return;
     }
+    lowercase_in_place(arguments.argv[1]);
 
-    /* the roles are written in lower case, so "Admin" is "admin" */
-    char* level = arguments.argv[1];
-    for (size_t i = 0; level[i] != '\0'; ++i) {
-        level[i] = (char) tolower((unsigned char) level[i]);
-    }
-
-    const permissions_t* role = _role_named(arguments.player, level);
+    const permissions_t* role = find_role(player, arguments.argv[1]);
     if (role == NULL) {
-        send_server_notice(arguments.player, arguments.console, "Invalid role");
+        send_server_notice(player, arguments.console, "Invalid role");
         return;
     }
-    if (!_password_matches(role, arguments.argv[2])) {
-        send_server_notice(arguments.player, arguments.console, "Wrong password");
+    if (!password_accepted(role, arguments.argv[2])) {
+        send_server_notice(player, arguments.console, "Wrong password");
         return;
     }
 
-    uint32_t bit = 1u << role->perm_level_offset;
-    arguments.player->permissions |= bit;
-    /* a plugin may ask for more than the password (totp): the role is held
-       while it is asked, so it sees the player in it; the plugin that
-       refuses tells the player why */
-    if (!plugins_on_login(arguments.server, arguments.player, role->access_level)) {
-        arguments.player->permissions &= ~bit;
-        return;
+    const uint32_t role_flag = (uint32_t) 1 << role->perm_level_offset;
+    player->permissions |= role_flag;
+    /* plugins may veto after the fact; a vetoing plugin informs the player itself */
+    int allowed = plugins_on_login(server, player, role->access_level);
+    if (allowed == 0) {
+        player->permissions &= ~role_flag;
+    } else {
+        send_server_notice(player, arguments.console, "You logged in as %s", role->access_level);
     }
-    send_server_notice(arguments.player, arguments.console, "You logged in as %s", role->access_level);
 }
 
+/* /logout */
 void cmd_logout(void* p_server, command_args_t arguments)
 {
     (void) p_server;
-    if (arguments.console) {
-        LOG_INFO("You cannot use this command from console");
+    if (!arguments.console) {
+        arguments.player->permissions = 0;
+        send_server_notice(arguments.player, arguments.console, "You logged out");
         return;
     }
-    arguments.player->permissions = 0;
-    send_server_notice(arguments.player, arguments.console, "You logged out");
+    LOG_INFO("You cannot use this command from console");
 }
