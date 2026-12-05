@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The browser's server's transport (Net/Worker.h): a client is a pair of
  * MessagePorts the page handed over, and the wire on them is the WebRTC

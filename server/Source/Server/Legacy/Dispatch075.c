@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The 0.75 receive table (docs/plan-075-server.md 8.1): init_packets and
  * on_packet_received of ba72777^'s Packets/PacketManager.c, the same 18

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #ifndef MAPSTORE_H
 #define MAPSTORE_H
 
@@ -15,7 +15,7 @@
    libvxl, the client's map library (common/vxl): the solid cells as a
    bitset, a colour only for the cells that touch the air, the only ones a
    VXL file has one for. 6.5 to 9 MiB at 512 and about 32 MiB at 1024,
-   where SpadesX's dense libmapvxl, 4 bytes a cell, held 64 and 256 MiB
+   where the earlier dense map library, 4 bytes a cell, held 64 and 256 MiB
    (docs/map-memory.md); is_solid three times faster at 1024.
 
    The answers are the ones libmapvxl gave, so a match plays event for

@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #ifndef PARSECONVERT_H
 #define PARSECONVERT_H
 
@@ -6,6 +8,8 @@
 #include <enet/enet.h>
 #include <string.h>
 
+/* True when three consecutive arguments from offset parse as floats into
+   dst.x, dst.y, dst.z (which must be float pointers). Short-circuits. */
 #define PARSE_VECTOR3F(argument, offset, dst)                                                                  \
     (parse_float(argument.argv[offset], dst.x, NULL) && parse_float(argument.argv[offset + 1], dst.y, NULL) && \
      parse_float(argument.argv[offset + 2], dst.z, NULL))

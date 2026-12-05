@@ -1,135 +1,210 @@
-// Copyright DarkNeutrino 2021
-// Copyright (c) 2026 ngspades contributors
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+/*
+ * Entry point of the game server: picks the profile, finds the data root and
+ * the data folder, makes sure a config exists, reads it together with the
+ * command line and the environment, and hands a server_args to server_start.
+ */
+
 #include <Server/Bots.h>
 #include <Server/Commands/CommandManager.h>
+#include <Server/ConfigCheck.h>
+#include <Server/ConfigKeys.h>
+#include <Server/Gamemodes/Gamemode.h>
 #include <Server/Legacy/Ext075.h>
 #include <Server/Legacy/Master075.h>
+#include <Server/Map.h>
+#include <Server/MapDownload.h>
+#include <Server/Plugins.h>
 #include <Server/Profile.h>
-#include <Server/ConfigCheck.h>
 #include <Server/Server.h>
 #include <Server/Sky.h>
 #include <Server/Structs/ServerStruct.h>
 #include <Server/Structs/StartStruct.h>
-#include <Util/DataDir.h>
-#include <Util/JSONHelpers.h>
-#include <Util/TOMLHelpers.h>
-#include <Util/Log.h>
-#include <Util/Types.h>
-#include <ngnet/p2p.h>
-#include <uthash/utlist.h>
 #include <Util/Alloc.h>
+#include <Util/DataDir.h>
+#include <Util/Log.h>
+#include <Util/TOMLHelpers.h>
+#include <modes/modes.h>
+#include <ngnet/p2p.h>
+#include <server_default_configs.h>
+#include <tomlc99/toml.h>
+#include <uthash/utlist.h>
+
+#include <errno.h>
 #include <signal.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
-#include <unistd.h>
-#include <tomlc99/toml.h>
 
 #ifdef _WIN32
-#include <direct.h>
+    #include <direct.h>
+    #include <io.h>
+    #define chdir_to(p)   _chdir(p)
+    #define make_dir(p)   _mkdir(p)
+    #define getcwd_to     _getcwd
+#else
+    #include <fcntl.h>
+    #include <unistd.h>
+    #define chdir_to(p)   chdir(p)
+    #define make_dir(p)   mkdir((p), 0755)
+    #define getcwd_to     getcwd
+    #if defined(__has_include)
+        #if __has_include(<execinfo.h>)
+            #include <execinfo.h>
+            #define MAIN_HAS_BACKTRACE 1
+        #endif
+    #endif
 #endif
-#ifndef _WIN32
-#include <fcntl.h>
-#if __has_include(<execinfo.h>)
-#include <execinfo.h>
-#define HAVE_EXECINFO 1
-#endif
-#endif
-#include <Server/Gamemodes/Gamemode.h>
-#include <Server/Plugins.h>
-#include <Server/Map.h>
-#include <Server/MapDownload.h>
-#include <modes/modes.h>
 
-/* The server keeps its data (config.toml, maps) inside a single root folder.
-   Default resolution order: --root <dir>, the current directory, then a few
-   parent directories, so the binary can be started from build/ or from the
-   project root without copying anything around. */
-/* "{game}" in config.toml text becomes GAME_SERVER_TITLE (common/game.cmake), so the
-   server name and messages follow the one place the name is set. Always
-   returns a new heap string; frees the input when the caller owns it. */
+#define PROFILE_075_DATA_DIR "data-075"
+#define CONFIG_10            "Resources/config.toml"
+#define CONFIG_075           "Resources/config-075.toml"
+
+static const char kNoText[] = "";
+static const char kTomlMode[] = "toml";
+static char       kGameToken[] = "{game}";
+static char       kBlueName[]  = "Blue Team";
+static char       kGreenName[] = "Green Team";
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+/* The value after the first (or last) occurrence of flag that has one. */
+static const char* flag_value(int argc, char** argv, const char* flag, int last)
+{
+    const char* found = NULL;
+    for (int k = 1; k + 1 < argc; k++) {
+        if (strcmp(argv[k], flag) == 0) {
+            found = argv[k + 1];
+            if (!last)
+                break;
+        }
+    }
+    return found;
+}
+
+static int has_flag(int argc, char** argv, const char* flag)
+{
+    for (int k = 1; k < argc; k++) {
+        if (strcmp(argv[k], flag) == 0)
+            return 1;
+    }
+    return 0;
+}
+
+static const char* env_text(const char* name)
+{
+    const char* v = getenv(name);
+    return (v != NULL && v[0] != '\0') ? v : NULL;
+}
+
+/* A new string where every {game} is the game's server title. */
 static char* expand_game_name(char* text, int owned)
 {
     static const char token[] = "{game}";
-    size_t            count   = 0;
-    for (const char* at = strstr(text, token); at != NULL; at = strstr(at + 1, token)) {
-        count++;
-    }
-    size_t len = strlen(text) + count * (strlen(GAME_SERVER_TITLE) - (sizeof token - 1)) + 1;
-    char*  out = spadesx_malloc(len);
-    char*  w   = out;
-    for (const char* r = text; *r != 0;) {
-        if (strncmp(r, token, sizeof token - 1) == 0) {
-            memcpy(w, GAME_SERVER_TITLE, strlen(GAME_SERVER_TITLE));
-            w += strlen(GAME_SERVER_TITLE);
-            r += sizeof token - 1;
+    const size_t      tlen    = sizeof token - 1;
+    const size_t      glen    = strlen(GAME_SERVER_TITLE);
+
+    size_t hits = 0;
+    for (const char* p = text; (p = strstr(p, token)) != NULL; p += tlen)
+        hits++;
+
+    char* out = ng_malloc(strlen(text) + hits * glen + 1);
+    char* w   = out;
+    for (const char* r = text; *r != '\0';) {
+        if (strncmp(r, token, tlen) == 0) {
+            memcpy(w, GAME_SERVER_TITLE, glen);
+            w += glen;
+            r += tlen;
         } else {
             *w++ = *r++;
         }
     }
-    *w = 0;
-    if (owned) {
+    *w = '\0';
+    if (owned)
         free(text);
-    }
     return out;
 }
 
-static void free_maps(string_node_t** list, size_t* count)
+static void free_maps(string_node_t** list, int* count)
 {
-    string_node_t *node, *tmp;
-    DL_FOREACH_SAFE(*list, node, tmp)
+    string_node_t *it, *tmp;
+    DL_FOREACH_SAFE(*list, it, tmp)
     {
-        DL_DELETE(*list, node);
-        free(node->string);
-        free(node);
+        DL_DELETE(*list, it);
+        free(it->string);
+        free(it);
     }
     *count = 0;
 }
 
-/* a preset's maps replace the server's rotation */
-static void maps_from_table(toml_table_t* t, const char* key, string_node_t** list, size_t* count)
+static void append_map(string_node_t** list, int* count, const char* name)
 {
-    toml_array_t* a = toml_array_in(t, key);
-    if (a == NULL) {
+    string_node_t* node = ng_malloc(sizeof *node);
+    node->string        = strdup(name);
+    node->next = node->prev = NULL;
+    DL_APPEND(*list, node);
+    (*count)++;
+}
+
+/* [key] of table as a map list; absent key: the list stays as it is. */
+static void maps_from_table(toml_table_t* table, const char* key, string_node_t** list, int* count)
+{
+    toml_array_t* arr = toml_array_in(table, key);
+    if (arr == NULL)
         return;
-    }
     free_maps(list, count);
-    for (int k = 0; k < toml_array_nelem(a); k++) {
-        toml_datum_t d = toml_string_at(a, k);
-        if (!d.ok) {
+    int n = toml_array_nelem(arr);
+    for (int k = 0; k < n; k++) {
+        toml_datum_t d = toml_string_at(arr, k);
+        if (!d.ok)
             continue;
-        }
-        string_node_t* node = spadesx_malloc(sizeof(string_node_t));
-        node->string        = strdup(d.u.s);
+        append_map(list, count, d.u.s);
         free(d.u.s);
-        DL_APPEND(*list, node);
-        (*count)++;
     }
 }
 
+static int profile_075_mode(const char* name)
+{
+    if (strcmp(name, "ctf") == 0 || strcmp(name, "tc") == 0 || strcmp(name, "babel") == 0)
+        return 1;
+    return plugins_exists(name);
+}
+
+/* ------------------------------------------------------------------ */
+/* Where things live                                                   */
+/* ------------------------------------------------------------------ */
+
+static int file_exists(const char* path)
+{
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+/* --root, else the first of ., .., ../.. that holds a Resources config */
 static const char* resolve_data_root(int argc, char** argv)
 {
     static char root[512];
-
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--root")) {
-            snprintf(root, sizeof(root), "%s", argv[i + 1]);
-            return root;
-        }
+    const char* given = flag_value(argc, argv, "--root", 0);
+    if (given != NULL) {
+        snprintf(root, sizeof root, "%s", given);
+        return root;
     }
 
-    /* either profile's file marks a root: a root holding only one of them
-       is still found, and a missing one is reported by name below */
-    const char* tries[] = {".", "..", "../.."};
-    const char* marks[] = {"Resources/config.toml", "Resources/config-075.toml"};
-    for (size_t i = 0; i < sizeof(tries) / sizeof(tries[0]); i++) {
-        for (size_t m = 0; m < sizeof(marks) / sizeof(marks[0]); m++) {
-            snprintf(root, sizeof(root), "%s/%s", tries[i], marks[m]);
-            struct stat st;
-            if (stat(root, &st) == 0) {
-                snprintf(root, sizeof(root), "%s", tries[i]);
+    static const char* const bases[]   = {".", "..", "../.."};
+    static const char* const configs[] = {CONFIG_10, CONFIG_075};
+    for (size_t b = 0; b < sizeof bases / sizeof bases[0]; b++) {
+        for (size_t c = 0; c < sizeof configs / sizeof configs[0]; c++) {
+            char path[600];
+            snprintf(path, sizeof path, "%s/%s", bases[b], configs[c]);
+            if (file_exists(path)) {
+                snprintf(root, sizeof root, "%s", bases[b]);
                 return root;
             }
         }
@@ -137,741 +212,635 @@ static const char* resolve_data_root(int argc, char** argv)
     return NULL;
 }
 
-/* The 0.75 profile's own data folder, inside the root: its Bans.json,
-   master.key (its own identity on our master), webrtc.pem, logs/ and the
-   plugins' stores never mix with the 1.0 server's, which writes in the root
-   itself (an empty data_dir). "The default plus -075" is this: the 1.0
-   default is the root, so the 0.75 one is the root's data-075/ (git-ignored). */
-#define PROFILE_075_DATA_DIR "data-075"
-
-/* --data <dir>, else SP_DATA_DIR: where the server writes (Util/DataDir.h);
-   an explicit one wins in both profiles. Else NULL keeps the root (1.0) or
-   PROFILE_075_DATA_DIR (0.75) */
 static const char* resolve_data_dir(int argc, char** argv)
 {
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--data")) {
-            return argv[i + 1];
-        }
-    }
-    const char* env = getenv("SP_DATA_DIR");
-    if (env != NULL && *env != '\0') {
-        return env;
-    }
+    const char* given = flag_value(argc, argv, "--data", 0);
+    if (given != NULL)
+        return given;
+    given = env_text("SP_DATA_DIR");
+    if (given != NULL)
+        return given;
     return profile_is_075() ? PROFILE_075_DATA_DIR : NULL;
 }
 
-/* The maps of a rotation that are not installed come from the maps
-   repository (MapDownload.c: before the first map loads, never on the tick);
-   one still missing leaves the rotation, so a typo or a map that is not in
-   the repository does not stop the server while others can play */
-static void install_rotation(string_node_t** list, size_t* count)
-{
-    string_node_t *node, *tmp;
-    DL_FOREACH_SAFE(*list, node, tmp)
-    {
-        /* a name the host wrote the way a 0.75 server or aos.party has it:
-           the folder it means replaces it, so the map's own name is what
-           loads and what the master and the clients see */
-        char folder[MAP_NAME_MAX + 1];
-        if (map_resolve_alias(node->string, folder, sizeof folder, 1)) {
-            char* copy = strdup(folder);
-            if (copy != NULL) {
-                free(node->string);
-                node->string = copy;
-            }
-        }
-        if (map_download_now(node->string)) {
-            continue;
-        }
-        LOG_WARNING("Map '%s' is not installed%s: left out of the rotation", node->string,
-                    map_download_enabled() ? " and could not be downloaded" : " ([maps] download is off)");
-        DL_DELETE(*list, node);
-        free(node->string);
-        free(node);
-        (*count)--;
-    }
-}
-
-/* a password still the shipped one is everyone's: anybody who read the
-   default config.toml could log in as the manager */
-static void warn_default_passwords(const char* const passwords[5])
-{
-    static const char* const roles[] = {"manager", "admin", "moderator", "guard", "trusted"};
-    int                      shipped = 0;
-    for (int k = 0; k < 5; k++) {
-        if (passwords[k] != NULL && !strncmp(passwords[k], "changeme", 8)) {
-            shipped++;
-        }
-    }
-    if (shipped == 0) {
-        return;
-    }
-    LOG_WARNING("****************************************************************");
-    for (int k = 0; k < 5; k++) {
-        if (passwords[k] != NULL && !strncmp(passwords[k], "changeme", 8)) {
-            LOG_WARNING("The %s password is still the default '%s': anyone can log in with it.", roles[k],
-                        passwords[k]);
-        }
-    }
-    LOG_WARNING("Change them in %s, [passwords], then restart the server.", server_config_path());
-    LOG_WARNING("****************************************************************");
-}
-
-/* the modes the 0.75 profile plays: the classic game's (plan 3.1), plus a
-   Lua plugin mode (Resources/plugins/<name>.lua) that declares itself for
-   the 0.75 profile through game.supported_profiles("075"). The real check
-   of that declaration happens when the plugin is loaded (profile_refused);
-   here we only let the name through so --gamemode can pick it. */
-static int profile_075_mode(const char* name)
-{
-    if (!strcmp(name, "ctf") || !strcmp(name, "tc") || !strcmp(name, "babel")) {
-        return 1;
-    }
-    return plugins_exists(name);
-}
-
-static void print_help(void)
-{
-    printf("Usage: %s [options]\n"
-           "\n"
-           "Profile and files (read before the config):\n"
-           "  --profile <10|075>   10: protocol 1.0 only (the default); 075: protocol 0.75 only,\n"
-           "                       the classic game (also SP_PROFILE)\n"
-           "  --config <path>      the config file (default: Resources/config.toml, or\n"
-           "                       Resources/config-075.toml with --profile 075)\n"
-           "  --root <dir>         the data root holding Resources/ (default: ., .. or ../..)\n"
-           "  --data <dir>         where the server writes: bans, keys, logs, plugin stores\n"
-           "                       (also SP_DATA_DIR; default: the root, or data-075/ in it\n"
-           "                       with --profile 075)\n"
-           "  --check-config       validate the profile's config file and exit\n"
-           "\n"
-           "Game (override the config):\n"
-           "  --port <n>           the game's UDP port\n"
-           "  --preset <name>      a [presets.<name>] table of the config (also SP_PRESET)\n"
-           "  --gamemode <name>    ctf, ngctf, babel, arena, zombie, creative or a Lua mode\n"
-           "                       (--profile 075: ctf or babel)\n"
-           "  --map <Name>         play this map of Resources/maps/ instead of the rotation\n"
-           "  --maps-dir <dir>     a folder of maps searched before Resources/maps/\n"
-           "  --classes <0|1>      the zombie mode's classes off or on\n"
-           "  --first-infected <n> the zombie mode's patient zeros a round (0 or auto: one per 6 players)\n"
-           "  --bots <n>           start with n balanced bots\n"
-           "  --team-bots <a> <b>  start with a bots on team 1 and b on team 2\n"
-           "  --bots-test          start with exactly one strong enemy bot\n"
-           "\n"
-           "Listen server (started by the client):\n"
-           "  --listen             a player's own match: private, the host owns it\n"
-           "  --server             the client's dedicated server, listed\n"
-           "  --public             list a --listen match on the server list\n"
-           "\n"
-           "  --help               this text\n",
-           GAME_SERVER_BINARY);
-}
-
-#if defined(HAVE_EXECINFO)
-/* the handler may not format a path: made once at start-up */
-static char crash_log_path[1100] = "logs/crash.log";
-
-/* A crash leaves the stack in logs/crash.log (and on stderr) before the
-   process dies. The server used to leave nothing but "Segmentation fault",
-   which cost an afternoon per report. */
-static void _crash_handler(int sig)
-{
-    static volatile sig_atomic_t in_handler;
-    if (in_handler) {
-        _exit(128 + sig);
-    }
-    in_handler = 1;
-    void* frames[64];
-    int   n = backtrace(frames, 64);
-    int   fd = open(crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
-    if (fd >= 0) {
-        dprintf(fd, "signal %d at %ld\n", sig, (long) time(NULL));
-        backtrace_symbols_fd(frames, n, fd);
-        close(fd);
-    }
-    dprintf(STDERR_FILENO, "signal %d: stack in %s\n", sig, crash_log_path);
-    backtrace_symbols_fd(frames, n, STDERR_FILENO);
-    signal(sig, SIG_DFL);
-    raise(sig);
-}
-#endif
-
-#include <server_default_configs.h>
-
-/* The profile's own config (never a --config path) is written from the
-   copy built in when the root has none: an empty folder given as --root (a
-   Docker bind mount, the scratch image's volume) then starts like an
-   unpacked release, and a release folder gets the other profile's config.
-   Each profile writes only its own, so the 0.75 server still never reads
-   config.toml and takes the 1.0 port. */
-static void _write_default_config(void)
+static void write_default_config(void)
 {
     const char* path = server_config_path();
-    const char* text = NULL;
-    if (!strcmp(path, "Resources/config.toml")) {
+    const char* text;
+    if (strcmp(path, CONFIG_10) == 0)
         text = default_config;
-    } else if (!strcmp(path, "Resources/config-075.toml")) {
+    else if (strcmp(path, CONFIG_075) == 0)
         text = default_config_075;
-    }
-    if (text == NULL) {
+    else
         return;
-    }
-#ifdef _WIN32
-    _mkdir("Resources");
-#else
-    mkdir("Resources", 0755);
-#endif
-    FILE* fp = fopen(path, "wb");
-    if (fp == NULL) {
+
+    make_dir("Resources");
+    FILE* f = fopen(path, "wb");
+    if (f == NULL)
         return;
-    }
-    size_t length = strlen(text);
-    int    ok = fwrite(text, 1, length, fp) == length;
-    if (fclose(fp) != 0 || !ok) {
+    size_t len = strlen(text);
+    int    bad = fwrite(text, 1, len, f) != len;
+    if (fclose(f) != 0)
+        bad = 1;
+    if (bad) {
         remove(path);
         return;
     }
     LOG_INFO("No %s here: wrote the default one (change its passwords and name)", path);
 }
 
-#ifdef SP_SWITCH_HOST
-/* the Switch's local match links the server into the game (the game's own
-   main is another): the game starts this on a thread */
-#define main sd_server_main
+/* ------------------------------------------------------------------ */
+/* Maps                                                                */
+/* ------------------------------------------------------------------ */
+
+/* Resolves names to folder names and fetches what is missing; drops the rest. */
+static void install_rotation(string_node_t** list, int* count)
+{
+    string_node_t *it, *tmp;
+    DL_FOREACH_SAFE(*list, it, tmp)
+    {
+        char folder[MAP_NAME_MAX + 1];
+        if (map_resolve_alias(it->string, folder, sizeof folder, 1)) {
+            char* copy = strdup(folder);
+            if (copy != NULL) {
+                free(it->string);
+                it->string = copy;
+            }
+        }
+        if (map_download_now(it->string))
+            continue;
+        LOG_WARNING("Map '%s' is not installed%s: left out of the rotation", it->string,
+                    map_download_enabled() ? " and could not be downloaded" : " ([maps] download is off)");
+        DL_DELETE(*list, it);
+        free(it->string);
+        free(it);
+        (*count)--;
+    }
+}
+
+static void warn_default_passwords(const char* manager, const char* admin, const char* moderator, const char* guard,
+                                   const char* trusted)
+{
+    const char* const roles[5] = {"manager", "admin", "moderator", "guard", "trusted"};
+    const char* const given[5] = {manager, admin, moderator, guard, trusted};
+    static const char stars[]  = "****************************************************************";
+
+    int bad = 0;
+    for (int k = 0; k < 5; k++) {
+        if (given[k] != NULL && strncmp(given[k], "changeme", 8) == 0)
+            bad++;
+    }
+    if (bad == 0)
+        return;
+
+    LOG_WARNING("%s", stars);
+    for (int k = 0; k < 5; k++) {
+        if (given[k] != NULL && strncmp(given[k], "changeme", 8) == 0)
+            LOG_WARNING("The %s password is still the default '%s': anyone can log in with it.", roles[k], given[k]);
+    }
+    LOG_WARNING("Change them in %s, [passwords], then restart the server.", server_config_path());
+    LOG_WARNING("%s", stars);
+}
+
+/* ------------------------------------------------------------------ */
+/* Help                                                                */
+/* ------------------------------------------------------------------ */
+
+static void print_help(void)
+{
+    printf("Usage: %s [options]\n\n", GAME_SERVER_BINARY);
+    printf("  --profile <10|075>    protocol profile (also SP_PROFILE; default 10)\n");
+    printf("  --config <path>       config file (default Resources/config.toml, or config-075.toml)\n");
+    printf("  --root <dir>          folder that holds Resources/\n");
+    printf("  --data <dir>          folder for logs and saved data (also SP_DATA_DIR)\n");
+    printf("  --check-config        check the config file and exit\n");
+    printf("  --port <n>            UDP port\n");
+    printf("  --preset <name>       use [presets.<name>] of the config (also SP_PRESET)\n");
+    printf("  --gamemode <name>     ctf, ngctf, babel, arena, zombie, creative or a Lua mode\n");
+    printf("                        (0.75 profile: ctf or babel)\n");
+    printf("  --map <Name>          play this map only\n");
+    printf("  --maps-dir <dir>      folder with extra maps\n");
+    printf("  --classes <0|1>       classes off or on\n");
+    printf("  --first-infected <n>  zombie mode: first infected player (auto, or a number)\n");
+    printf("  --bots <n>            bots at start\n");
+    printf("  --team-bots <a> <b>   bots per team at start\n");
+    printf("  --bots-test           one strong enemy bot\n");
+    printf("  --listen              play in a private game of your own\n");
+    printf("  --server              listen mode without the private flag\n");
+    printf("  --public              make a listen game public\n");
+    printf("  --help, -h            this text\n");
+}
+
+/* ------------------------------------------------------------------ */
+/* Crash log                                                           */
+/* ------------------------------------------------------------------ */
+
+#ifdef MAIN_HAS_BACKTRACE
+static char crash_log_path[1100] = "logs/crash.log";
+
+static void put_number(char* out, size_t size, const char* prefix, long long v, const char* suffix)
+{
+    char   digits[24];
+    int    n   = 0;
+    size_t at  = 0;
+    unsigned long long u = v < 0 ? 0 : (unsigned long long) v;
+    do {
+        digits[n++] = (char) ('0' + u % 10);
+        u /= 10;
+    } while (u > 0 && n < 22);
+    for (const char* c = prefix; *c != '\0' && at + 1 < size; c++)
+        out[at++] = *c;
+    while (n > 0 && at + 1 < size)
+        out[at++] = digits[--n];
+    for (const char* c = suffix; *c != '\0' && at + 1 < size; c++)
+        out[at++] = *c;
+    out[at] = '\0';
+}
+
+static void on_crash(int sig)
+{
+    static volatile sig_atomic_t inside;
+    if (inside)
+        _exit(128 + sig);
+    inside = 1;
+
+    void* frames[64];
+    int   n = backtrace(frames, 64);
+
+    char head[96];
+    put_number(head, sizeof head, "signal ", sig, " at ");
+    size_t hl = strlen(head);
+    put_number(head + hl, sizeof head - hl, "", (long long) time(NULL), "\n");
+
+    int fd = open(crash_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        (void) !write(fd, head, strlen(head));
+        backtrace_symbols_fd(frames, n, fd);
+        close(fd);
+    }
+
+    char msg[1300];
+    put_number(msg, sizeof msg, "signal ", sig, ": stack in ");
+    size_t ml = strlen(msg);
+    snprintf(msg + ml, sizeof msg - ml, "%s\n", crash_log_path);
+    (void) !write(STDERR_FILENO, msg, strlen(msg));
+    backtrace_symbols_fd(frames, n, STDERR_FILENO);
+
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
 #endif
+
+/* ------------------------------------------------------------------ */
+/* main                                                                */
+/* ------------------------------------------------------------------ */
+
+#ifdef SP_SWITCH_HOST
+    #define main sd_server_main
+#endif
+
 int main(int argc, char** argv)
 {
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) {
+    for (int k = 1; k < argc; k++) {
+        if (strcmp(argv[k], "--help") == 0 || strcmp(argv[k], "-h") == 0) {
             print_help();
             return 0;
         }
     }
-    /* first: the profile picks the config file and the data folder */
-    if (server_profile_parse(argc, argv) != 0) {
+
+    if (server_profile_parse(argc, argv) != 0)
         return 1;
-    }
+
     const char* data_root = resolve_data_root(argc, argv);
-    if (data_root != NULL && chdir(data_root) != 0) {
+    if (data_root != NULL && chdir_to(data_root) != 0) {
         fprintf(stderr, "Cannot enter data root '%s'\n", data_root);
         return 1;
     }
-    const char* data_folder = resolve_data_dir(argc, argv);
-    if (data_dir_set(data_folder) != 0) {
-        fprintf(stderr, "Cannot use the data folder '%s'\n", data_folder);
+
+    const char* want_data = resolve_data_dir(argc, argv);
+    if (data_dir_set(want_data) != 0) {
+        fprintf(stderr, "Cannot use the data folder '%s'\n", want_data != NULL ? want_data : "");
         return 1;
     }
-    if (*data_dir() != '\0') {
+    if (*data_dir() != '\0')
         LOG_INFO("Data folder: %s", data_dir());
-    }
+
 #ifndef _WIN32
-    char logs_dir[1100];
-    mkdir(data_path(logs_dir, sizeof logs_dir, "logs"), 0755);
-#ifdef HAVE_EXECINFO
-    data_path(crash_log_path, sizeof crash_log_path, "logs/crash.log");
-    signal(SIGSEGV, _crash_handler);
-    signal(SIGABRT, _crash_handler);
-    signal(SIGBUS, _crash_handler);
-#endif
-#endif
-    /* a missing config is an error, never a fall back to the other
-       profile's: the 0.75 server on config.toml would take the 1.0 port
-       and fight the other server for it */
-    struct stat config_st;
-    /* only in a root that was named (--root) or found (it holds the other
-       profile's config): a server started from the wrong folder still says
-       so below instead of filling that folder */
-    if (data_root != NULL && stat(server_config_path(), &config_st) != 0) {
-        _write_default_config();
+    {
+        char logs[1100];
+        mkdir(data_path(logs, sizeof logs, "logs"), 0755);
+    #ifdef MAIN_HAS_BACKTRACE
+        data_path(crash_log_path, sizeof crash_log_path, "logs/crash.log");
+        signal(SIGSEGV, on_crash);
+        signal(SIGABRT, on_crash);
+        signal(SIGBUS, on_crash);
+    #endif
     }
-    if (stat(server_config_path(), &config_st) != 0) {
-        char cwd[768];
-        if (getcwd(cwd, sizeof cwd) == NULL) {
-            snprintf(cwd, sizeof cwd, ".");
-        }
-        fprintf(stderr, "Config file '%s' not found (data root %s)\n", server_config_path(), cwd);
-        if (!strcmp(server_config_path(), "Resources/config-075.toml")) {
-            fprintf(stderr,
-                    "The 0.75 profile reads its own config. Make it from the 1.0 one, then change its port:\n"
-                    "  cp Resources/config.toml Resources/config-075.toml\n");
-        } else if (!strcmp(server_config_path(), "Resources/config.toml")) {
+#endif
+
+    const char* config = server_config_path();
+    if (!file_exists(config) && data_root != NULL) {
+        write_default_config();
+    }
+    if (!file_exists(config)) {
+        char here[512];
+        if (getcwd_to(here, sizeof here) == NULL)
+            snprintf(here, sizeof here, ".");
+        fprintf(stderr, "Config file '%s' not found (data root %s)\n", config, here);
+        if (strcmp(config, CONFIG_075) == 0) {
+            fprintf(stderr, "The 0.75 profile reads its own config, not the 1.0 one.\n");
+            fprintf(stderr, "Create it with: cp Resources/config.toml Resources/config-075.toml (and change the port)\n");
+        } else if (strcmp(config, CONFIG_10) == 0) {
             fprintf(stderr, "Start the server from its folder, or give it --root <dir> (the folder holding Resources/)\n");
         }
         return 1;
     }
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--check-config")) {
-            char errors[8192];
-            int  n = config_check(server_config_path(), errors, sizeof errors);
-            if (errors[0] != '\0') {
-                fputs(errors, n > 0 ? stderr : stdout);
-            }
-            if (n == 0) {
-                printf("%s: no errors\n", server_config_path());
-            }
-            return n == 0 ? 0 : 1;
-        }
+
+    if (has_flag(argc, argv, "--check-config")) {
+        char errors[8192];
+        errors[0] = '\0';
+        int bad   = config_check(config, errors, sizeof errors);
+        if (errors[0] != '\0')
+            fputs(errors, bad > 0 ? stderr : stdout);
+        if (bad == 0)
+            printf("%s: no errors\n", config);
+        return bad == 0 ? 0 : 1;
     }
-    uint16_t    port;
-    uint8_t     master;
-    uint8_t     gamemode;
-    uint8_t     aim_assist;
-    int         fog_distance;
-    uint8_t     capture_limit;
-    const char* manager_passwd;
-    const char* admin_passwd;
-    const char* mod_passwd;
-    const char* guard_passwd;
-    const char* trusted_passwd;
-    const char* server_name;
-    const char* team1_name;
-    const char* team2_name;
-    const char* preset_name = "";
-    const char* preset_arg  = NULL;
-    color_t     team1_color;
-    color_t     team2_color;
-    uint8_t     periodic_delays[5];
 
-    string_node_t* map_list              = NULL;
-    string_node_t* welcome_message_list  = NULL;
-    string_node_t* periodic_message_list = NULL;
-    const char*         rotation_mode_str     = NULL;
-    map_rotation_mode_t rotation_mode         = MAP_ROTATION_TOML_DEFINED;
-
-    size_t map_list_len;
-    size_t welcome_message_list_len;
-    size_t periodic_message_list_len;
-
-    toml_table_t* parsed;
-    toml_table_t* server_table;
-    TOMLH_READ_FROM_FILE(parsed, server_config_path());
-    config_keys_log(parsed); /* every key this profile does not read, at every start */
+    /* ---- the config ---- */
+    toml_table_t* parsed = NULL;
+    TOMLH_READ_FROM_FILE(parsed, config);
+    config_keys_log(parsed);
     map_download_configure(parsed);
-    sky_configure(parsed); /* [sky]: the 1.0 profile's time of day and weather */
-    TOMLH_GET_TABLE(parsed, server_table, "server");
-    /* the 0.75 profile's own sections ([ext075], [master075]); the 1.0
-       profile ignores them (1.0 has its own ways) */
+    sky_configure(parsed);
+
+    toml_table_t* srv_tab;
+    TOMLH_GET_TABLE(parsed, srv_tab, "server");
     if (profile_is_075()) {
         ext075_configure(parsed);
         master075_configure(parsed);
     }
 
-    /* [server] */
-    static char default_name[] = "{game}";
-    TOMLH_GET_STRING(server_table, server_name, "name", default_name, 1);
-    server_name = expand_game_name((char*) server_name, server_name != default_name);
-    /* two servers of one data folder told apart on the master's list (tests) */
-    const char* name_env = getenv("SP_SERVER_NAME");
-    if (name_env != NULL && *name_env != '\0') {
-        free((char*) server_name);
-        server_name = strdup(name_env);
-    }
-    TOMLH_GET_INT(server_table, port, "port", DEFAULT_SERVER_PORT, 0);
-
-    /* --port <n> overrides the config value; used by the client listen server
-       so it can pick a free port before spawning this process */
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--port")) {
-            port = (uint16_t) strtol(argv[i + 1], NULL, 10);
-            break;
+    /* ---- [server] ---- */
+    char* server_name;
+    TOMLH_GET_STRING(srv_tab, server_name, "name", kGameToken, 1);
+    server_name = expand_game_name(server_name, server_name != kGameToken);
+    {
+        const char* env = env_text("SP_SERVER_NAME");
+        if (env != NULL) {
+            free(server_name);
+            server_name = strdup(env);
         }
     }
 
-    TOMLH_GET_BOOL(server_table, master, "master", 1, 0);
-    TOMLH_GET_INT(server_table, gamemode, "gamemode", 0, 0);
-    TOMLH_GET_INT(server_table, capture_limit, "capture_limit", 10, 0);
-    TOMLH_GET_BOOL(server_table, aim_assist, "aim_assist", 1, 1);
-    /* the player cap: [server] max_players, at most the profile's. The 0.75
-       one is a hard limit, whatever the config says: a 0.75 client cannot
-       see a player id of 32 or more, and every 0.75 master expects 32 */
-    int profile_cap = profile_is_075() ? PROFILE_075_MAX_PLAYERS : SERVER_MAX_PLAYERS;
-    int max_players = profile_cap;
-    toml_datum_t max_players_datum = toml_int_in(server_table, "max_players");
-    if (max_players_datum.ok) {
-        if (max_players_datum.u.i > profile_cap) {
-            LOG_WARNING("%s [server] max_players = %lld: the %s profile takes %d at most", server_config_path(),
-                        (long long) max_players_datum.u.i, profile_is_075() ? "0.75" : "1.0", profile_cap);
-        } else if (max_players_datum.u.i < 1) {
-            LOG_WARNING("%s [server] max_players = %lld: at least 1, using %d", server_config_path(),
-                        (long long) max_players_datum.u.i, profile_cap);
-        } else {
-            max_players = (int) max_players_datum.u.i;
+    int port;
+    TOMLH_GET_INT(srv_tab, port, "port", DEFAULT_SERVER_PORT, 0);
+    {
+        const char* v = flag_value(argc, argv, "--port", 0);
+        if (v != NULL)
+            port = (int) (uint16_t) strtol(v, NULL, 10);
+    }
+
+    int master;
+    int gamemode;
+    int capture_limit;
+    int aim_assist;
+    TOMLH_GET_BOOL(srv_tab, master, "master", 1, 0);
+    TOMLH_GET_INT(srv_tab, gamemode, "gamemode", 0, 0);
+    TOMLH_GET_INT(srv_tab, capture_limit, "capture_limit", 10, 0);
+    TOMLH_GET_BOOL(srv_tab, aim_assist, "aim_assist", 1, 1);
+
+    const int old_profile = profile_is_075();
+    const int cap         = old_profile ? PROFILE_075_MAX_PLAYERS : SERVER_MAX_PLAYERS;
+    int       max_players = cap;
+    {
+        toml_datum_t d = toml_int_in(srv_tab, "max_players");
+        if (d.ok) {
+            if (d.u.i > cap) {
+                LOG_WARNING("%s [server] max_players = %lld: the %s profile takes %d at most", config,
+                            (long long) d.u.i, old_profile ? "0.75" : "1.0", cap);
+            } else if (d.u.i < 1) {
+                LOG_WARNING("%s [server] max_players = %lld: at least 1, using %d", config, (long long) d.u.i, cap);
+            } else {
+                max_players = (int) d.u.i;
+            }
         }
     }
-    /* tests switch it without editing the config */
-    const char* aim_assist_env = getenv("SP_AIM_ASSIST");
-    if (aim_assist_env != NULL && *aim_assist_env != 0) {
-        aim_assist = atoi(aim_assist_env) != 0;
+
+    {
+        const char* env = env_text("SP_AIM_ASSIST");
+        if (env != NULL)
+            aim_assist = atoi(env) != 0;
     }
     get_server()->aim_assist = aim_assist ? 1 : 0;
     LOG_INFO("Gamepad aim assist: %s", aim_assist ? "allowed" : "forbidden");
-    TOMLH_GET_INT(server_table, fog_distance, "fog_distance", 128, 1);
 
-    TOMLH_GET_STRING_ARRAY_AS_DL(server_table, map_list, map_list_len, "maps", 0);
+    int fog_distance;
+    TOMLH_GET_INT(srv_tab, fog_distance, "fog_distance", 128, 1);
 
-    if (map_list_len == 0) {
-        LOG_ERROR("No maps defined in %s [server] maps array", server_config_path());
+    string_node_t* map_list  = NULL;
+    int            map_count = 0;
+    TOMLH_GET_STRING_ARRAY_AS_DL(srv_tab, map_list, map_count, "maps", 0);
+    if (map_count == 0) {
+        LOG_ERROR("No maps defined in %s [server] maps array", config);
         LOG_ERROR("Please add at least one map to the 'maps' array in your config");
         exit(EXIT_FAILURE);
     }
 
-    // Get map rotation mode
-    const char* rotation_mode_default = "toml";
-    TOMLH_GET_STRING(server_table, rotation_mode_str, "map_rotation_mode", rotation_mode_default, 0);
-    if (rotation_mode_str != NULL) {
-        if (strcmp(rotation_mode_str, "alphabetic") == 0) {
-            rotation_mode = MAP_ROTATION_ALPHABETIC;
-        } else if (strcmp(rotation_mode_str, "random") == 0) {
-            rotation_mode = MAP_ROTATION_RANDOM;
-        } else if (strcmp(rotation_mode_str, "toml") == 0) {
-            rotation_mode = MAP_ROTATION_TOML_DEFINED;
-        } else {
-            LOG_WARNING("Unknown map_rotation_mode '%s', defaulting to toml", rotation_mode_str);
-            rotation_mode = MAP_ROTATION_TOML_DEFINED;
-        }
-    }
+    const char* rotation_text;
+    TOMLH_GET_STRING(srv_tab, rotation_text, "map_rotation_mode", kTomlMode, 0);
+    map_rotation_mode_t rotation = MAP_ROTATION_TOML_DEFINED;
+    if (strcmp(rotation_text, "alphabetic") == 0)
+        rotation = MAP_ROTATION_ALPHABETIC;
+    else if (strcmp(rotation_text, "random") == 0)
+        rotation = MAP_ROTATION_RANDOM;
+    else if (strcmp(rotation_text, "toml") != 0)
+        LOG_WARNING("Unknown map_rotation_mode '%s', defaulting to toml", rotation_text);
 
-    /* [presets.<name>] or --preset <name>: a mode's rotation and rules in one
-       table, so a host does not edit the base server for every mode. The
-       command line --gamemode/--map still wins below. */
-    TOMLH_GET_STRING(server_table, preset_name, "preset", "", 1);
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--preset")) {
-            preset_arg = argv[i + 1];
-        }
+    /* ---- preset ---- */
+    const char* preset;
+    TOMLH_GET_STRING(srv_tab, preset, "preset", kNoText, 1);
+    {
+        const char* v = flag_value(argc, argv, "--preset", 1);
+        if (v != NULL)
+            preset = v;
+        const char* env = env_text("SP_PRESET");
+        if (env != NULL)
+            preset = env;
     }
-    if (preset_arg != NULL) {
-        preset_name = preset_arg;
-    }
-    const char* preset_env = getenv("SP_PRESET");
-    if (preset_env != NULL && *preset_env != '\0') {
-        preset_name = preset_env;
-    }
-    if (preset_name != NULL && *preset_name != '\0') {
-        toml_table_t* presets = toml_table_in(parsed, "presets");
-        toml_table_t* p       = presets != NULL ? toml_table_in(presets, preset_name) : NULL;
-        if (p == NULL) {
-            LOG_ERROR("Preset '%s' is not in %s [presets.%s]", preset_name, server_config_path(), preset_name);
+    if (preset[0] != '\0') {
+        toml_table_t* all = toml_table_in(parsed, "presets");
+        toml_table_t* one = all != NULL ? toml_table_in(all, preset) : NULL;
+        if (one == NULL) {
+            LOG_ERROR("Preset '%s' is not in %s [presets.%s]", preset, config, preset);
             exit(EXIT_FAILURE);
         }
-        TOMLH_GET_INT(p, gamemode, "gamemode", gamemode, 1);
-        TOMLH_GET_INT(p, capture_limit, "capture_limit", capture_limit, 1);
-        TOMLH_GET_BOOL(p, aim_assist, "aim_assist", aim_assist, 1);
-        TOMLH_GET_INT(p, fog_distance, "fog_distance", fog_distance, 1);
-        maps_from_table(p, "maps", &map_list, &map_list_len);
+        int pmode = gamemode, plimit = capture_limit, paim = aim_assist, pfog = fog_distance;
+        TOMLH_GET_INT(one, gamemode, "gamemode", pmode, 1);
+        TOMLH_GET_INT(one, capture_limit, "capture_limit", plimit, 1);
+        TOMLH_GET_BOOL(one, aim_assist, "aim_assist", paim, 1);
+        TOMLH_GET_INT(one, fog_distance, "fog_distance", pfog, 1);
+        maps_from_table(one, "maps", &map_list, &map_count);
         get_server()->aim_assist = aim_assist ? 1 : 0;
-        LOG_INFO("Preset: %s", preset_name);
-        if (map_list_len == 0) {
-            LOG_ERROR("Preset '%s' has no maps", preset_name);
+        LOG_INFO("Preset: %s", preset);
+        if (map_list == NULL) {
+            LOG_ERROR("Preset '%s' has no maps", preset);
             exit(EXIT_FAILURE);
         }
     }
 
-    /* the fog every 1.0 client draws (GameStateFinal's fog-distance) and the
-       distance past which enemies are no longer sent (Bridge.c), bots'
-       sight too: 128 is 0.75's; tests set it with SP_FOG_DISTANCE */
-    const char* fog_env = getenv("SP_FOG_DISTANCE");
-    if (fog_env != NULL && *fog_env != 0) {
-        fog_distance = atoi(fog_env);
+    /* ---- fog ---- */
+    {
+        const char* env = env_text("SP_FOG_DISTANCE");
+        if (env != NULL)
+            fog_distance = atoi(env);
+        if (fog_distance < 32 || fog_distance > 256) {
+            LOG_WARNING("fog_distance %d is outside 32..256, using 128", fog_distance);
+            fog_distance = 128;
+        }
+        if (profile_is_075() && fog_distance != 128) {
+            LOG_WARNING("fog_distance %d ignored: the 0.75 profile's fog is 128, a 0.75 client's", fog_distance);
+            fog_distance = 128;
+        }
+        get_server()->fog_distance = (uint16_t) fog_distance;
+        LOG_INFO("Fog distance: %d blocks", fog_distance);
     }
-    if (fog_distance < 32 || fog_distance > 256) {
-        LOG_WARNING("fog_distance %d is outside 32..256, using 128", fog_distance);
-        fog_distance = 128;
-    }
-    /* a 0.75 client draws its fog at 128 whatever we say (0.75 has no fog
-       distance on the wire), so the 0.75 profile keeps the bots' sight and
-       every distance band at 128: a longer one let bots shoot from inside
-       a fog the 0.75 player cannot see through */
-    if (profile_is_075() && fog_distance != 128) {
-        LOG_WARNING("fog_distance %d ignored: the 0.75 profile's fog is 128, a 0.75 client's", fog_distance);
-        fog_distance = 128;
-    }
-    get_server()->fog_distance = (uint16_t) fog_distance;
-    LOG_INFO("Fog distance: %d blocks", fog_distance);
 
-    /* --gamemode <name> and --map <Name>: what the player chose in the
-       client's picker (common/modes/modes.h, the names are the server's
-       game mode names). A chosen map replaces the
-       rotation, so a won match plays it again instead of another mode's map.
-       --maps-dir <dir>: a folder searched before Resources/maps (the
-       client's player maps, absolute: we chdir'ed to the root), read
-       first so --map finds a map in it */
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--maps-dir")) {
-            map_set_user_dir(argv[i + 1]);
-            LOG_STATUS("Player maps: %s", argv[i + 1]);
+    /* ---- command line: maps folders first, so --map can find maps in them ---- */
+    for (int k = 1; k + 1 < argc; k++) {
+        if (strcmp(argv[k], "--maps-dir") == 0) {
+            map_set_user_dir(argv[k + 1]);
+            LOG_STATUS("Player maps: %s", argv[k + 1]);
         }
     }
-    for (int i = 1; i + 1 < argc; i++) {
-        if (!strcmp(argv[i], "--gamemode")) {
-            /* asked before gamemode_find, which knows the 1.0 modes too: a
-               1.0 mode named to the 0.75 server is not "unknown" */
-            if (profile_is_075() && !profile_075_mode(argv[i + 1])) {
-                LOG_ERROR("Game mode '%s' is not in the 0.75 profile (it has ctf, tc and babel)", argv[i + 1]);
+
+    for (int k = 1; k + 1 < argc; k++) {
+        const char* opt = argv[k];
+        const char* val = argv[k + 1];
+        if (strcmp(opt, "--gamemode") == 0) {
+            if (profile_is_075() && !profile_075_mode(val)) {
+                LOG_ERROR("Game mode '%s' is not in the 0.75 profile (it has ctf, tc and babel)", val);
                 exit(EXIT_FAILURE);
             }
-            const gamemode_ops_t* mode = gamemode_find(argv[i + 1]);
+            const gamemode_ops_t* mode = gamemode_find(val);
             if (mode == NULL) {
-                LOG_ERROR("Unknown game mode '%s' (ctf, babel, arena, zombie, or a plugin Resources/plugins/<name>.lua)",
-                          argv[i + 1]);
+                LOG_ERROR("Unknown game mode '%s' (ctf, babel, arena, zombie, or a plugin Resources/plugins/%s.lua)",
+                          val, val);
                 exit(EXIT_FAILURE);
             }
-            gamemode = (uint8_t) mode->id;
-        } else if (!strcmp(argv[i], "--classes")) {
-            /* the host's choice for the classes (the zombie mode's): 1 the
-               survivors pick a class, 0 they do not */
-            get_server()->classes_flag = atoi(argv[i + 1]) != 0 ? 1 : 2;
-        } else if (!strcmp(argv[i], "--first-infected")) {
-            /* the host's choice (the setup screen's "First infected"): over
-               config.toml's [zombie] first_infected */
-            int n = !strcmp(argv[i + 1], "auto") ? 0 : atoi(argv[i + 1]);
-            n     = n < 0 ? 0 : n > 64 ? 64 : n;
-            get_server()->first_infected_flag = n == 0 ? 255 : (uint8_t) n;
-        } else if (!strcmp(argv[i], "--map")) {
-            const char* name = argv[i + 1];
-            char        path[512];
+            gamemode = mode->id;
+        } else if (strcmp(opt, "--classes") == 0) {
+            get_server()->classes_flag = atoi(val) != 0 ? 1 : 2;
+        } else if (strcmp(opt, "--first-infected") == 0) {
+            int n = strcmp(val, "auto") == 0 ? 0 : atoi(val);
+            n     = n < 0 ? 0 : (n > 64 ? 64 : n);
+            get_server()->first_infected_flag = (uint8_t) (n == 0 ? 255 : n);
+        } else if (strcmp(opt, "--map") == 0) {
             char        folder[MAP_NAME_MAX + 1];
-            struct stat st;
-            /* a name, not a path: it is joined into one */
-            if (strchr(name, '/') == NULL && strchr(name, '\\') == NULL && map_name_ok(name)) {
-                if (map_resolve_alias(name, folder, sizeof folder, 1)) {
+            const char* name = val;
+            int         plain = strchr(val, '/') == NULL && strchr(val, '\\') == NULL;
+            if (plain && map_name_ok(val)) {
+                if (map_resolve_alias(val, folder, sizeof folder, 1))
                     name = folder;
-                }
-                map_download_now(name);
+                (void) map_download_now(name);
             }
+            char path[512];
             map_file_path(path, sizeof path, name, "vxl");
-            if (strchr(name, '/') != NULL || strchr(name, '\\') != NULL || stat(path, &st) != 0) {
-                LOG_ERROR("Map '%s' not found (%s)", name, path);
+            if (!plain || !file_exists(path)) {
+                LOG_ERROR("Map '%s' not found (%s)", val, path);
                 exit(EXIT_FAILURE);
             }
-            string_node_t *node, *tmp;
-            DL_FOREACH_SAFE(map_list, node, tmp)
-            {
-                DL_DELETE(map_list, node);
-                free(node->string);
-                free(node);
-            }
-            node         = spadesx_malloc(sizeof(string_node_t));
-            node->string = strdup(name);
-            DL_APPEND(map_list, node);
-            map_list_len = 1;
+            free_maps(&map_list, &map_count);
+            append_map(&map_list, &map_count, name);
         }
     }
-    /* a configured (or preset) mode the 0.75 profile does not play becomes
-       classic CTF, as gamemode_init does: said here, so the "Mode:" line and
-       the map rule below are the ones that will play */
+
     if (profile_is_075()) {
-        const gamemode_ops_t* configured = gamemode_ops_of(gamemode);
-        if (configured == NULL || !profile_075_mode(configured->name)) {
-            const gamemode_ops_t* ctf = gamemode_find("ctf");
+        const gamemode_ops_t* have = gamemode_ops_of((uint8_t) gamemode);
+        if (have == NULL || !profile_075_mode(have->name)) {
             LOG_WARNING("Game mode '%s' of %s is not in the 0.75 profile (it has ctf, tc and babel): playing ctf",
-                        configured != NULL ? configured->name : "unknown", server_config_path());
-            if (ctf != NULL) {
-                gamemode = (uint8_t) ctf->id;
-            }
+                        have != NULL ? have->name : "unknown", config);
+            const gamemode_ops_t* ctf = gamemode_find("ctf");
+            if (ctf != NULL)
+                gamemode = ctf->id;
         }
     }
-    /* before map_fits, which reads a map's toml */
-    install_rotation(&map_list, &map_list_len);
+
+    install_rotation(&map_list, &map_count);
     if (map_list == NULL) {
-        LOG_ERROR("None of the maps of %s [server] maps is installed%s", server_config_path(),
+        LOG_ERROR("None of the maps of %s [server] maps is installed%s", config,
                   map_download_enabled() ? ", and they could not be downloaded" : "");
-        LOG_ERROR("Copy their folders from https://github.com/ngspades/maps (maps/<Name>/) into "
-                  "Resources/maps/, or start with --maps-dir <folder>%s",
+        LOG_ERROR("Copy their folders from https://github.com/ngspades/maps (maps/<Name>/) into Resources/maps/, or "
+                  "start with --maps-dir <folder>%s",
                   map_download_enabled() ? "" : ", or set [maps] download = true");
         exit(EXIT_FAILURE);
     }
-    /* the mode's own map rule (map_fits): a rotation written for another mode
-       loses the maps that do not suit this one, and with none left the
-       mode's catalog maps play */
-    const gamemode_ops_t* chosen = gamemode_ops_of(gamemode);
+
+    /* a mode may take only some maps */
+    const gamemode_ops_t* chosen = gamemode_ops_of((uint8_t) gamemode);
     if (chosen != NULL && chosen->map_fits != NULL) {
-        string_node_t *node, *tmp;
-        DL_FOREACH_SAFE(map_list, node, tmp)
+        string_node_t *it, *tmp;
+        DL_FOREACH_SAFE(map_list, it, tmp)
         {
-            if (!chosen->map_fits(node->string)) {
-                LOG_WARNING("Map '%s' does not suit the %s mode, skipped", node->string, chosen->name);
-                DL_DELETE(map_list, node);
-                free(node->string);
-                free(node);
-                map_list_len--;
-            }
-        }
-        const struct game_mode_info* info = game_mode_find(chosen->name);
-        if (map_list == NULL && info != NULL) {
-            for (int j = 0; j < game_mode_map_count(info); j++) {
-                node         = spadesx_malloc(sizeof(string_node_t));
-                node->string = strdup(info->maps[j]);
-                DL_APPEND(map_list, node);
-                map_list_len++;
-            }
-            install_rotation(&map_list, &map_list_len);
+            if (chosen->map_fits(it->string))
+                continue;
+            LOG_WARNING("Map '%s' does not suit the %s mode, skipped", it->string, chosen->name);
+            DL_DELETE(map_list, it);
+            free(it->string);
+            free(it);
+            map_count--;
         }
         if (map_list == NULL) {
-            LOG_ERROR("No map suits the %s mode", chosen->name);
-            exit(EXIT_FAILURE);
+            const struct game_mode_info* info = game_mode_find(chosen->name);
+            if (info != NULL) {
+                int total = game_mode_map_count(info);
+                for (int j = 0; j < total; j++)
+                    append_map(&map_list, &map_count, info->maps[j]);
+                install_rotation(&map_list, &map_count);
+            }
+            if (map_list == NULL) {
+                LOG_ERROR("No map suits the %s mode", chosen->name);
+                exit(EXIT_FAILURE);
+            }
         }
     }
-    LOG_INFO("Mode: %s, map: %s",
-             gamemode_ops_of(gamemode) != NULL ? gamemode_ops_of(gamemode)->name : "unknown",
-             map_list->string);
+    LOG_INFO("Mode: %s, map: %s", chosen != NULL ? chosen->name : "unknown", map_list->string);
 
-    TOMLH_GET_INT_ARRAY(server_table, periodic_delays, "periodic_delays", 5, ((uint8_t[]){1, 5, 10, 30, 60}), 1);
-    TOMLH_GET_STRING_ARRAY_AS_DL(server_table, welcome_message_list, welcome_message_list_len, "welcome_messages", 1);
-    TOMLH_GET_STRING_ARRAY_AS_DL(server_table, periodic_message_list, periodic_message_list_len, "periodic_messages", 1);
-    string_node_t* message;
-    DL_FOREACH(welcome_message_list, message)
+    /* ---- messages ---- */
+    static const int delays_default[5] = {1, 5, 10, 30, 60};
+    int              delays_tmp[5];
+    static uint8_t   delays[5];
+    TOMLH_GET_INT_ARRAY(srv_tab, delays_tmp, "periodic_delays", 5, delays_default, 1);
+    for (int k = 0; k < 5; k++)
+        delays[k] = (uint8_t) delays_tmp[k];
+
+    string_node_t* welcome  = NULL;
+    string_node_t* periodic = NULL;
+    int            n_welcome = 0, n_periodic = 0;
+    TOMLH_GET_STRING_ARRAY_AS_DL(srv_tab, welcome, n_welcome, "welcome_messages", 1);
+    TOMLH_GET_STRING_ARRAY_AS_DL(srv_tab, periodic, n_periodic, "periodic_messages", 1);
     {
-        message->string = expand_game_name(message->string, 1);
+        string_node_t* it;
+        DL_FOREACH(welcome, it) it->string = expand_game_name(it->string, 1);
+        DL_FOREACH(periodic, it) it->string = expand_game_name(it->string, 1);
     }
-    DL_FOREACH(periodic_message_list, message)
+
+    /* ---- teams ---- */
+    toml_table_t *teams, *team1, *team2;
+    TOMLH_GET_TABLE(parsed, teams, "teams");
+    TOMLH_GET_TABLE(teams, team1, "team1");
+    TOMLH_GET_TABLE(teams, team2, "team2");
+    char *name1, *name2;
+    TOMLH_GET_STRING(team1, name1, "name", kBlueName, 0);
+    TOMLH_GET_STRING(team2, name2, "name", kGreenName, 0);
+    static const int blue[3]  = {0, 0, 255};
+    static const int green[3] = {0, 255, 0};
+    color_t          color1, color2;
+    memset(&color1, 0, sizeof color1);
+    memset(&color2, 0, sizeof color2);
+    TOMLH_GET_RGB_COLOR(team1, color1, "color", blue, 0);
+    TOMLH_GET_RGB_COLOR(team2, color2, "color", green, 0);
+
+    /* ---- passwords ---- */
+    toml_table_t* pw;
+    TOMLH_GET_TABLE(parsed, pw, "passwords");
+    const char *pw_manager, *pw_admin, *pw_mod, *pw_guard, *pw_trusted;
+    TOMLH_GET_STRING(pw, pw_manager, "manager", kNoText, 0);
+    TOMLH_GET_STRING(pw, pw_admin, "admin", kNoText, 0);
+    TOMLH_GET_STRING(pw, pw_mod, "moderator", kNoText, 0);
+    TOMLH_GET_STRING(pw, pw_guard, "guard", kNoText, 0);
+    TOMLH_GET_STRING(pw, pw_trusted, "trusted", kNoText, 0);
+    warn_default_passwords(pw_manager, pw_admin, pw_mod, pw_guard, pw_trusted);
+
+    server_args args;
+    memset(&args, 0, sizeof args);
+    args.port                      = (uint16_t) port;
+    args.connections               = (uint32_t) max_players;
+    args.channels                  = 2;
+    args.in_bandwidth              = 0;
+    args.out_bandwidth             = 0;
+    args.master                    = (uint8_t) master;
+    args.map_list                  = map_list;
+    args.map_count                 = (uint8_t) map_count;
+    args.welcome_message_list      = welcome;
+    args.welcome_message_list_len  = (uint8_t) n_welcome;
+    args.periodic_message_list     = periodic;
+    args.periodic_message_list_len = (uint8_t) n_periodic;
+    args.periodic_delays           = delays;
+    args.manager_password          = pw_manager;
+    args.admin_password            = pw_admin;
+    args.mod_password              = pw_mod;
+    args.guard_password            = pw_guard;
+    args.trusted_password          = pw_trusted;
+    args.server_name               = server_name;
+    args.team1_name                = name1;
+    args.team2_name                = name2;
+    args.team1_color               = color1;
+    args.team2_color               = color2;
+    args.gamemode                  = (uint8_t) gamemode;
+    args.capture_limit             = (uint8_t) capture_limit;
+    args.map_rotation_mode         = rotation;
+    args.preset_name               = preset;
+
+    /* ---- the remaining command line ---- */
+    server_t* srv = get_server();
+    if (has_flag(argc, argv, "--listen") || has_flag(argc, argv, "--server"))
+        srv->listen_mode = 1;
+    if (has_flag(argc, argv, "--listen"))
+        srv->listen_private = 1;
+    if (has_flag(argc, argv, "--public"))
+        srv->listen_private = 0;
+
     {
-        message->string = expand_game_name(message->string, 1);
-    }
-
-    /* [teams] */
-    toml_table_t* teams_table;
-    toml_table_t* team1_table;
-    toml_table_t* team2_table;
-    TOMLH_GET_TABLE(parsed, teams_table, "teams");
-
-    TOMLH_GET_TABLE(teams_table, team1_table, "team1");
-    TOMLH_GET_STRING(team1_table, team1_name, "name", "Blue Team", 0);
-    TOMLH_GET_RGB_COLOR(team1_table, team1_color, "color", ((uint8_t[]){0, 0, 255}), 0);
-
-    TOMLH_GET_TABLE(teams_table, team2_table, "team2");
-    TOMLH_GET_STRING(team2_table, team2_name, "name", "Green Team", 0);
-    TOMLH_GET_RGB_COLOR(team2_table, team2_color, "color", ((uint8_t[]){0, 255, 0}), 0);
-
-    /* [passwords] */
-    toml_table_t* passwords_table;
-    TOMLH_GET_TABLE(parsed, passwords_table, "passwords");
-    TOMLH_GET_STRING(passwords_table, manager_passwd, "manager", "", 0);
-    TOMLH_GET_STRING(passwords_table, admin_passwd, "admin", "", 0);
-    TOMLH_GET_STRING(passwords_table, mod_passwd, "moderator", "", 0);
-    TOMLH_GET_STRING(passwords_table, guard_passwd, "guard", "", 0);
-    TOMLH_GET_STRING(passwords_table, trusted_passwd, "trusted", "", 0);
-    warn_default_passwords((const char* const[]){manager_passwd, admin_passwd, mod_passwd, guard_passwd,
-                                                 trusted_passwd});
-
-    server_args args = {.port                      = port,
-                        /* the ENet host's connections and the server's
-                           max_players (Server.c caps both with it) */
-                        .connections               = (uint32_t) max_players,
-                        .channels                  = 2,
-                        .in_bandwidth              = 0,
-                        .out_bandwidth             = 0,
-                        .master                    = master,
-                        .map_list                  = map_list,
-                        .map_count                 = map_list_len,
-                        .welcome_message_list      = welcome_message_list,
-                        .welcome_message_list_len  = welcome_message_list_len,
-                        .periodic_message_list     = periodic_message_list,
-                        .periodic_message_list_len = periodic_message_list_len,
-                        .periodic_delays           = periodic_delays,
-                        .manager_password          = manager_passwd,
-                        .admin_password            = admin_passwd,
-                        .mod_password              = mod_passwd,
-                        .guard_password            = guard_passwd,
-                        .trusted_password          = trusted_passwd,
-                        .server_name               = server_name,
-                        .team1_name                = team1_name,
-                        .team2_name                = team2_name,
-                        .team1_color               = team1_color,
-                        .team2_color               = team2_color,
-                        .gamemode                  = gamemode,
-                        .capture_limit             = capture_limit,
-                        .map_rotation_mode         = rotation_mode,
-                        .preset_name               = preset_name};
-
-    /* The server is started by our own client (listen server / --server) or
-       launched explicitly with --listen; the local player then owns it. */
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--listen") || !strcmp(argv[i], "--server")) {
-            get_server()->listen_mode = 1;
-        }
-    }
-    /* a match the player started from the menu (--listen) is private
-       unless the host ticked "List on the server list" (--public); the
-       dedicated server the client starts (--server) is listed as before */
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--listen")) {
-            get_server()->listen_private = 1;
-        }
-    }
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--public")) {
-            get_server()->listen_private = 0;
-        }
-    }
-    /* the match's handy join code (friends join it with WebRTC, no port
-       forwarding): the client that starts the listen server picks it, or
-       SP_JOIN_CODE for a test. A plain address still works when there
-       is one */
-    const char* join_code_arg = NULL;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--join-code") && i + 1 < argc) {
-            join_code_arg = argv[i + 1];
-        }
-    }
-    if (join_code_arg == NULL) {
-        const char* env_code = getenv("SP_JOIN_CODE");
-        if (env_code != NULL && *env_code != '\0') {
-            join_code_arg = env_code;
-        }
-    }
-    if (join_code_arg != NULL) {
-        /* the player's paste, read by ngnet's rule (Atyha's codes): eight
-           letters and digits nobody misreads, a ngspades:// link too */
-        char out[sizeof(get_server()->join_code)];
-        if (p2p_code_norm(join_code_arg, out, sizeof out)) {
-            snprintf(get_server()->join_code, sizeof(get_server()->join_code), "%s", out);
-            /* the host sees in the log what its friends will type */
-            char shown[16];
-            p2p_code_display(out, shown, sizeof shown);
-            LOG_STATUS("Join code: %s", shown);
-        } else {
-            LOG_WARNING("--join-code %s: a code is eight letters and digits (like HK4M-7TRW)", join_code_arg);
+        const char* code = flag_value(argc, argv, "--join-code", 1);
+        if (code == NULL)
+            code = env_text("SP_JOIN_CODE");
+        if (code != NULL) {
+            char norm[sizeof srv->join_code];
+            if (p2p_code_norm(code, norm, sizeof norm)) {
+                char shown[16];
+                snprintf(srv->join_code, sizeof srv->join_code, "%s", norm);
+                p2p_code_display(norm, shown, sizeof shown);
+                LOG_STATUS("Join code: %s", shown);
+            } else {
+                LOG_WARNING("--join-code %s: a code is eight letters and digits (like HK4M-7TRW)", code);
+            }
         }
     }
 
     int startup_bots = 0;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--bots") && i + 1 < argc) {
-            startup_bots = atoi(argv[i + 1]);
-        }
-        if (!strcmp(argv[i], "--bots-test")) {
-            startup_bots = -1; /* exactly one enemy bot, for testing combat */
-        }
-        /* singleplayer's setup screen: so many bots on each team */
-        if (!strcmp(argv[i], "--team-bots") && i + 2 < argc) {
-            bots_set_startup_teams(atoi(argv[i + 1]), atoi(argv[i + 2]));
-        }
+    for (int k = 1; k < argc; k++) {
+        if (strcmp(argv[k], "--bots") == 0 && k + 1 < argc)
+            startup_bots = atoi(argv[k + 1]);
+        else if (strcmp(argv[k], "--bots-test") == 0)
+            startup_bots = -1;
+        else if (strcmp(argv[k], "--team-bots") == 0 && k + 2 < argc)
+            bots_set_startup_teams(atoi(argv[k + 1]), atoi(argv[k + 2]));
     }
 
-    /* the banner: which server this is, one fact a line, before the first
-       map loads (docs/plan-075-server.md 4.4; /profile prints the same) */
-    char banner[PROFILE_REPORT_MAX][PROFILE_REPORT_LINE];
-    int  banner_lines = profile_report_lines(port, max_players, banner, PROFILE_REPORT_MAX);
-    for (int i = 0; i < banner_lines; i++) {
-        LOG_INFO("%s", banner[i]);
+    {
+        static char banner[PROFILE_REPORT_MAX][PROFILE_REPORT_LINE];
+        int         lines = profile_report_lines((uint16_t) port, max_players, banner, PROFILE_REPORT_MAX);
+        for (int k = 0; k < lines; k++)
+            LOG_INFO("%s", banner[k]);
     }
 
     server_start(args, startup_bots);
 
-    free((char*) server_name);
-    free((char*) manager_passwd);
-    free((char*) admin_passwd);
-    free((char*) mod_passwd);
-    free((char*) guard_passwd);
-    free((char*) trusted_passwd);
-    free((char*) team1_name);
-    free((char*) team2_name);
-    if (rotation_mode_str != rotation_mode_default) {
-        free((char*) rotation_mode_str);
+    free(server_name);
+    if (name1 != kBlueName)
+        free(name1);
+    if (name2 != kGreenName)
+        free(name2);
+    {
+        const char* const owned[5] = {pw_manager, pw_admin, pw_mod, pw_guard, pw_trusted};
+        for (int k = 0; k < 5; k++) {
+            if (owned[k] != kNoText)
+                free((void*) owned[k]);
+        }
     }
+    if (rotation_text != kTomlMode)
+        free((void*) rotation_text);
     toml_free(parsed);
-
     return 0;
 }

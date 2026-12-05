@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	What a player plays on, for the scoreboard: the platform and the last input device used. Shared by the
 	server (it checks the words and relays them) and the client (it sends

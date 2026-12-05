@@ -1,43 +1,104 @@
-#include <Server/Plugins.h>
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+/* Explosions: thrown grenades each tick, the damage curves, and the blast helper
+ * other explosives share. */
+
+#include <Server/Grenade.h>
+
+#include <Server/EventLog.h>
 #include <Server/Gamemodes/Gamemode.h>
+#include <Server/MapStore.h>
 #include <Server/Nodes.h>
-#include <Server/Proto10/World.h>
 #include <Server/Packets/Packets.h>
+#include <Server/Plugins.h>
 #include <Server/Proto10/Entities.h>
 #include <Server/Proto10/Objects.h>
+#include <Server/Proto10/World.h>
 #include <Server/Structs/ServerStruct.h>
 #include <Util/Checks/PositionChecks.h>
-#include <Util/Enums.h>
-#include <Util/Log.h>
 #include <Util/Nanos.h>
 #include <Util/Physics.h>
-#include <Util/Types.h>
+#include <math.h>
+#include <stdlib.h>
 #include <uthash/uthash.h>
 #include <uthash/utlist.h>
-#include <Server/EventLog.h>
-#include <Server/Grenade.h>
-#include <stdlib.h>
-#include <math.h>
+
+/* terrain at or beyond this z (the water/bedrock layer) is never hurt or dug */
+#define BLAST_FLOOR_Z 62
+/* an explosion only hurts players inside this box on every axis */
+#define BLAST_REACH 16.0f
+#define KILL_REASON_GRENADE 3
+#define BLAST_RESPAWN_SECS 5
+#define NEIGHBOR_COUNT 54
+
+/* Fills `out` with the 9 cells of one face patch: the plane sits `depth`
+ * cells away along `axis`, spanning -1..1 on the other two axes. */
+static int _face_patch(vector3i_t* out, vector3i_t centre, int axis, int depth)
+{
+    int filled = 0;
+    for (int u = -1; u <= 1; u++) {
+        for (int v = -1; v <= 1; v++) {
+            int delta[3];
+            delta[axis]           = depth;
+            delta[(axis + 1) % 3] = u;
+            delta[(axis + 2) % 3] = v;
+            out[filled].x         = centre.x + delta[0];
+            out[filled].y         = centre.y + delta[1];
+            out[filled].z         = centre.z + delta[2];
+            filled++;
+        }
+    }
+    return filled;
+}
 
 vector3i_t* getGrenadeNeighbors(vector3i_t pos)
 {
-    static vector3i_t neighArray[54];
+    static vector3i_t cells[NEIGHBOR_COUNT];
+    static const int  depths[2] = {-2, 2};
+    int               used      = 0;
 
-    // Lookup table for neighbor offsets
-    static const int offsets[54][3] = {
-    {0, 0, -2}, {1, 0, -2}, {-1, 0, -2}, {0, 1, -2}, {0, -1, -2}, {1, 1, -2}, {1, -1, -2}, {-1, 1, -2}, {-1, -1, -2},
-    {0, -2, 0}, {1, -2, 0}, {-1, -2, 0}, {0, -2, 1}, {0, -2, -1}, {1, -2, 1}, {1, -2, -1}, {-1, -2, 1}, {-1, -2, -1},
-    {0, 2, 0},  {1, 2, 0},  {-1, 2, 0},  {0, 2, 1},  {0, 2, -1},  {1, 2, 1},  {1, 2, -1},  {-1, 2, 1},  {-1, 2, -1},
-    {-2, 0, 0}, {-2, 1, 0}, {-2, -1, 0}, {-2, 0, 1}, {-2, 0, -1}, {-2, 1, 1}, {-2, 1, -1}, {-2, -1, 1}, {-2, -1, -1},
-    {0, 0, 2},  {1, 0, 2},  {-1, 0, 2},  {0, 1, 2},  {0, -1, 2},  {1, 1, 2},  {1, -1, 2},  {-1, 1, 2},  {-1, -1, 2}};
+    for (int axis = 0; axis < 3; axis++) {
+        for (int k = 0; k < 2; k++) {
+            used += _face_patch(cells + used, pos, axis, depths[k]);
+        }
+    }
+    return cells;
+}
 
-    for (int i = 0; i < 54; i++) {
-        neighArray[i].x = pos.x + offsets[i][0];
-        neighArray[i].y = pos.y + offsets[i][1];
-        neighArray[i].z = pos.z + offsets[i][2];
+/* True when the player is within the blast box around `at`; the absolute
+ * offsets are written to `off`. */
+static int _in_blast_box(const player_t* p, vector3f_t at, float off[3])
+{
+    off[0] = fabsf(p->movement.position.x - at.x);
+    off[1] = fabsf(p->movement.position.y - at.y);
+    off[2] = fabsf(p->movement.position.z - at.z);
+    return off[0] < BLAST_REACH && off[1] < BLAST_REACH && off[2] < BLAST_REACH;
+}
+
+uint8_t explosion_damage_at(server_t* server, player_t* damaged_player, vector3f_t at)
+{
+    float off[3];
+    if (!_in_blast_box(damaged_player, at, off)) {
+        return 0;
+    }
+    if (at.z >= BLAST_FLOOR_Z) {
+        return 0;
+    }
+    const vector3f_t* body = &damaged_player->movement.position;
+    if (!physics_can_see(server, body->x, body->y, body->z, at.x, at.y, at.z)) {
+        return 0;
     }
 
-    return neighArray;
+    float dist_sq = off[0] * off[0] + off[1] * off[1] + off[2] * off[2];
+    if (dist_sq == 0.0f) {
+        return 100;
+    }
+    float raw = 4096.0f / dist_sq;
+    if (raw > 100.0f) {
+        return 100;
+    }
+    return (uint8_t) raw;
 }
 
 uint8_t get_grenade_damage(server_t* server, player_t* damaged_player, grenade_t* grenade)
@@ -45,295 +106,316 @@ uint8_t get_grenade_damage(server_t* server, player_t* damaged_player, grenade_t
     return explosion_damage_at(server, damaged_player, grenade->position);
 }
 
-uint8_t explosion_damage_at(server_t* server, player_t* damaged_player, vector3f_t at)
+/* Fraction of the body (weights 0.5 / 0.3 / 0.2 for three sample heights) that
+ * a ray from the blast centre can reach without hitting terrain. */
+static float _exposed_share(server_t* server, const player_t* victim, vector3f_t at)
 {
-    double     diffX      = fabs(damaged_player->movement.position.x - at.x);
-    double     diffY      = fabs(damaged_player->movement.position.y - at.y);
-    double     diffZ      = fabs(damaged_player->movement.position.z - at.z);
-    vector3f_t playerPos  = damaged_player->movement.position;
-    vector3f_t grenadePos = at;
-    if (diffX < 16 && diffY < 16 && diffZ < 16 &&
-        physics_can_see(server, playerPos.x, playerPos.y, playerPos.z, grenadePos.x, grenadePos.y, grenadePos.z) &&
-        at.z < 62)
-    {
-        double diff = ((diffX * diffX) + (diffY * diffY) + (diffZ * diffZ));
-        if (diff == 0) {
-            return 100;
+    static const float tall_samples[3]   = {0.0f, 0.9f, 1.8f};
+    static const float ducked_samples[3] = {0.0f, 0.45f, 0.9f};
+    static const float share[3]          = {0.5f, 0.3f, 0.2f};
+    const float*       sample_z          = victim->crouching ? ducked_samples : tall_samples;
+
+    float total = 0.0f;
+    for (int k = 0; k < 3; k++) {
+        float ox  = victim->movement.position.x - at.x;
+        float oy  = victim->movement.position.y - at.y;
+        float oz  = victim->movement.position.z + sample_z[k] - at.z;
+        float len = sqrtf(ox * ox + oy * oy + oz * oz);
+        if (len < 1e-6f) {
+            total += share[k];
+            continue;
         }
-        return (int) fmin((4096.f / diff), 100);
+        long hit_x, hit_y, hit_z;
+        int  blocked = physics_cast_ray(server, at.x + ox * 0.1f, at.y + oy * 0.1f, at.z + oz * 0.1f, ox / len,
+                                        oy / len, oz / len, len, &hit_x, &hit_y, &hit_z);
+        if (!blocked) {
+            total += share[k];
+        }
+    }
+    return total;
+}
+
+/* Battle-style damage: quadratic falloff towards `radius`, multiplied by how
+ * much of the body is out in the open. */
+static long retail_damage(server_t* server, player_t* victim, vector3f_t at, float peak, float radius)
+{
+    float mid_z = victim->movement.position.z + (victim->crouching ? 1.25f : 0.75f);
+    float gx    = victim->movement.position.x - at.x;
+    float gy    = victim->movement.position.y - at.y;
+    float gz    = mid_z - at.z;
+    float d2    = gx * gx + gy * gy + gz * gz;
+    float r2    = radius * radius;
+
+    if (at.z >= BLAST_FLOOR_Z || d2 >= r2) {
+        return 0;
+    }
+
+    float open = _exposed_share(server, victim, at);
+    if (open > 0.0f) {
+        return (long) (peak * (r2 - d2) / r2 * open + 0.5f);
     }
     return 0;
 }
 
-/* BattleSpades' (retail) blast geometry, its explosionDamageManager: the
-   falloff is (R^2 - d^2) / R^2 with d measured from the explosion to the
-   body centre (the eye + 0.75 standing, +1.25 crouched), and three sight
-   rays to the eye and +0.9 / +1.8 down the body standing (+0.45 / +0.9
-   crouched) are weighted 0.5 / 0.3 / 0.2; the sum of the clear rays'
-   weights multiplies the damage, each ray spanning 10%..110% of the way
-   from the explosion to the sight point. A player crouched behind a low
-   wall keeps the head ray's 0.2 where a single eye ray saw nothing. The
-   grenade's 4096 / d^2 curve capped at 100, halved for a rocket, never
-   killed in one hit; the retail rocket (140, R 6) kills within ~3.2
-   blocks */
-static float _explosion_retail_los(server_t* server, player_t* p, vector3f_t at)
+/* Damage every living player in play; returns how many were hurt. */
+static int _blast_players(server_t* server, player_t* attacker, vector3f_t pos, float damage_scale, float self_scale,
+                          uint8_t kill_reason, float peak, float radius)
 {
-    static const float offsets[2][3] = {{0.0f, 0.9f, 1.8f}, {0.0f, 0.45f, 0.9f}};
-    static const float weights[3]   = {0.5f, 0.3f, 0.2f};
-    const float*      off          = offsets[p->crouching != 0];
-    float             fraction     = 0.0f;
-    for (int k = 0; k < 3; k++) {
-        float vx  = p->movement.position.x - at.x;
-        float vy  = p->movement.position.y - at.y;
-        float vz  = p->movement.position.z + off[k] - at.z;
-        float len = sqrtf(vx * vx + vy * vy + vz * vz);
-        if (len < 1e-6f) {
-            fraction += weights[k]; /* the blast sits on the sight point */
-            continue;
-        }
-        /* the stock ray starts 10% of the way along and runs the segment's
-           own length more: 10%..110% of explosion to sight point */
-        long hx, hy, hz;
-        if (!physics_cast_ray(server, at.x + vx * 0.1f, at.y + vy * 0.1f, at.z + vz * 0.1f, vx / len, vy / len,
-                              vz / len, len, &hx, &hy, &hz))
-        {
-            fraction += weights[k];
-        }
-    }
-    return fraction;
-}
-
-static long _explosion_retail_at(server_t* server, player_t* p, vector3f_t at, float peak, float radius)
-{
-    float body = p->crouching ? 1.25f : 0.75f;
-    float dx   = p->movement.position.x - at.x, dy = p->movement.position.y - at.y,
-          dz = p->movement.position.z + body - at.z;
-    float d2 = dx * dx + dy * dy + dz * dz, r2 = radius * radius;
-    if (d2 >= r2 || at.z >= 62) {
-        return 0;
-    }
-    float los = _explosion_retail_los(server, p, at);
-    if (los <= 0.0f) {
-        return 0;
-    }
-    return (long) (peak * (r2 - d2) / r2 * los + 0.5f);
-}
-
-static int _explosion_blast(server_t*  server,
-                            player_t*  attacker,
-                            vector3f_t pos,
-                            int        crater,
-                            float      damage_scale,
-                            float      self_scale,
-                            uint8_t    kill_reason,
-                            const char* cause,
-                            float      peak,
-                            float      radius)
-{
-    map_store_t* map = &server->s_map.map;
-    plugins_on_explode(server, attacker, pos.x, pos.y, pos.z);
     int       hurt = 0;
-    player_t *p, *tmp;
-    HASH_ITER(hh, server->players, p, tmp)
+    player_t *target, *iter_next;
+    HASH_ITER(hh, server->players, target, iter_next)
     {
-        if (p->state != STATE_READY || !p->alive) {
+        if (!target->alive || target->state != STATE_READY) {
             continue;
         }
-        float scale = p == attacker ? self_scale : damage_scale;
-        long  value = radius > 0.0f ? (long) (_explosion_retail_at(server, p, pos, peak, radius) * scale + 0.5f)
-                                    : (long) (explosion_damage_at(server, p, pos) * scale + 0.5f);
-        if (value > 0) {
-            send_set_hp(server, attacker, p, value, 1, kill_reason, 5, 1, pos);
-            hurt++;
+        float scale = (target == attacker) ? self_scale : damage_scale;
+        float base;
+        if (radius > 0.0f) {
+            base = (float) retail_damage(server, target, pos, peak, radius);
+        } else {
+            base = (float) explosion_damage_at(server, target, pos);
         }
+        long value = (long) (base * scale + 0.5f);
+        if (value <= 0) {
+            continue;
+        }
+        send_set_hp(server, attacker, target, value, 1, kill_reason, BLAST_RESPAWN_SECS, 1, pos);
+        hurt++;
     }
-    /* the crater: every cell of the cube the mode lets go (a protected cell
-       stays, the rest goes), never the water layer */
-    int cleared = 0;
-    int cx = (int) floorf(pos.x), cy = (int) floorf(pos.y), cz = (int) floorf(pos.z);
-    if (crater > 0 &&
-        plugins_on_destroy(server, attacker, cx, cy, cz, cause))
-    {
-        for (int z = cz - crater; z <= cz + crater; z++) {
-            for (int x = cx - crater; x <= cx + crater; x++) {
-                for (int y = cy - crater; y <= cy + crater; y++) {
-                    if (z < 0 || z >= 62 || x < 0 || y < 0 || x >= map->size_x || y >= map->size_y ||
-                        !map_solid(map, x, y, z) || !gamemode_cell_editable(server, x, y, z))
-                    {
-                        continue;
-                    }
-                    map_set_air(map, x, y, z);
-                    proto10_world_cell(server, x, y, z, P10_WORLD_CAUSE_PLAYER);
-                    cleared++;
+    return hurt;
+}
+
+/* Removes every solid, editable cell inside the cube of half-size `half`
+ * around (cx,cy,cz). Returns how many cells were removed. */
+static int _carve_cube(server_t* server, map_store_t* map, int cx, int cy, int cz, int half)
+{
+    int removed = 0;
+    for (int x = cx - half; x <= cx + half; x++) {
+        for (int y = cy - half; y <= cy + half; y++) {
+            for (int z = cz - half; z <= cz + half; z++) {
+                int diggable = z >= 0 && z < BLAST_FLOOR_Z && map_inside(map, x, y, z) && map_solid(map, x, y, z)
+                            && gamemode_cell_editable(server, x, y, z);
+                if (!diggable) {
+                    continue;
                 }
+                map_set_air(map, x, y, z);
+                proto10_world_cell(server, x, y, z, P10_WORLD_CAUSE_PLAYER);
+                removed++;
             }
         }
-        /* what hung on the cleared cube falls: the shell round it */
+    }
+    return removed;
+}
+
+/* After digging, test the cells on the outer skin of the cube for pieces that
+ * lost their support. */
+static void _check_skin(server_t* server, map_store_t* map, int cx, int cy, int cz, int half)
+{
+    for (int x = cx - half; x <= cx + half; x++) {
+        for (int y = cy - half; y <= cy + half; y++) {
+            for (int z = cz - half; z <= cz + half; z++) {
+                int interior = abs(x - cx) < half && abs(y - cy) < half && abs(z - cz) < half;
+                if (interior || z < 0 || z >= BLAST_FLOOR_Z || !map_inside(map, x, y, z)) {
+                    continue;
+                }
+                check_node(server, (vector3i_t){x, y, z});
+            }
+        }
+    }
+}
+
+static int blast(server_t*   server,
+                 player_t*   attacker,
+                 vector3f_t  pos,
+                 int         crater,
+                 float       damage_scale,
+                 float       self_scale,
+                 uint8_t     kill_reason,
+                 const char* cause,
+                 float       peak,
+                 float       radius)
+{
+    plugins_on_explode(server, attacker, pos.x, pos.y, pos.z);
+
+    int hurt = _blast_players(server, attacker, pos, damage_scale, self_scale, kill_reason, peak, radius);
+
+    map_store_t* map     = &server->s_map.map;
+    int          cleared = 0;
+    int          bx      = (int) floorf(pos.x);
+    int          by      = (int) floorf(pos.y);
+    int          bz      = (int) floorf(pos.z);
+
+    if (crater > 0 && plugins_on_destroy(server, attacker, bx, by, bz, cause)) {
+        cleared = _carve_cube(server, map, bx, by, bz, crater);
         if (cleared > 0) {
-            int r = crater + 1;
-            for (int z = cz - r; z <= cz + r; z++) {
-                for (int x = cx - r; x <= cx + r; x++) {
-                    for (int y = cy - r; y <= cy + r; y++) {
-                        if (abs(x - cx) != r && abs(y - cy) != r && abs(z - cz) != r) {
-                            continue;
-                        }
-                        vector3i_t n = {x, y, z};
-                        if (z < 62 && valid_pos_v3i(server, n)) {
-                            check_node(server, n);
-                        }
-                    }
-                }
-            }
+            _check_skin(server, map, bx, by, bz, crater + 1);
         }
     }
+
     proto10_objects_grenade(server, attacker, pos);
     if (cleared > 0) {
         gamemode_terrain_changed(server, 0);
     }
-    evt_log(attacker, "explosion", "cause=%s at=%.1f,%.1f,%.1f crater=%d cleared=%d hurt=%d", cause, pos.x, pos.y,
-            pos.z, crater, cleared, hurt);
+    evt_log(attacker, "explosion", "cause=%s at=%.1f,%.1f,%.1f crater=%d cleared=%d hurt=%d",
+            cause != NULL ? cause : "", pos.x, pos.y, pos.z, crater, cleared, hurt);
     return cleared;
 }
 
-int explosion_blast(server_t*  server,
-                    player_t*  attacker,
-                    vector3f_t pos,
-                    int        crater,
-                    float      damage_scale,
-                    float      self_scale,
-                    uint8_t    kill_reason,
+int explosion_blast(server_t*   server,
+                    player_t*   attacker,
+                    vector3f_t  pos,
+                    int         crater,
+                    float       damage_scale,
+                    float       self_scale,
+                    uint8_t     kill_reason,
                     const char* cause)
 {
-    return _explosion_blast(server, attacker, pos, crater, damage_scale, self_scale, kill_reason, cause, 0.0f, 0.0f);
+    return blast(server, attacker, pos, crater, damage_scale, self_scale, kill_reason, cause, 0.0f, 0.0f);
 }
 
-int explosion_blast_retail(server_t*  server,
-                           player_t*  attacker,
-                           vector3f_t pos,
-                           int        crater,
-                           float      peak,
-                           float      radius,
-                           float      self_scale,
-                           uint8_t    kill_reason,
+int explosion_blast_retail(server_t*   server,
+                           player_t*   attacker,
+                           vector3f_t  pos,
+                           int         crater,
+                           float       peak,
+                           float       radius,
+                           float       self_scale,
+                           uint8_t     kill_reason,
                            const char* cause)
 {
-    return _explosion_blast(server, attacker, pos, crater, 1.0f, self_scale, kill_reason, cause, peak, radius);
+    return blast(server, attacker, pos, crater, 1.0f, self_scale, kill_reason, cause, peak, radius);
 }
 
-/* every player a blast could reach (within 16 blocks on each axis) and what
-   it did: the distance, whether the sight line from the body to the blast was
-   clear, and the damage. A blast that hurts nobody says why in the log */
-static void _grenade_blast_log(server_t* server, player_t* thrower, player_t* p, vector3f_t at, uint8_t value)
+static void _drop_grenade(server_t* server, player_t* owner, grenade_t* g)
 {
-    vector3f_t pos = p->movement.position;
-    float      dx = fabsf(pos.x - at.x), dy = fabsf(pos.y - at.y), dz = fabsf(pos.z - at.z);
-    if (dx >= 16 || dy >= 16 || dz >= 16) {
-        return;
-    }
-    int see = physics_can_see(server, pos.x, pos.y, pos.z, at.x, at.y, at.z) ? 1 : 0;
-    evt_log(thrower, "grenade_blast", "victim=%s at=%.2f,%.2f,%.2f d=%.1f sight=%d damage=%d", p->name, at.x, at.y,
-            at.z, sqrtf(dx * dx + dy * dy + dz * dz), see, value);
+    proto10_entities_grenade_removed(server, owner, g);
+    DL_DELETE(owner->grenade, g);
+    free(g);
 }
 
 void grenades_clear_all(server_t* server)
 {
-    player_t *p, *tmp;
-    HASH_ITER(hh, server->players, p, tmp)
+    player_t *owner, *owner_next;
+    HASH_ITER(hh, server->players, owner, owner_next)
     {
-        grenade_t *g, *gtmp;
-        DL_FOREACH_SAFE(p->grenade, g, gtmp)
+        grenade_t *g, *g_next;
+        DL_FOREACH_SAFE(owner->grenade, g, g_next)
         {
-            proto10_entities_grenade_removed(server, p, g);
-            DL_DELETE(p->grenade, g);
-            free(g);
+            _drop_grenade(server, owner, g);
         }
     }
 }
 
+static void log_grenade_hit(server_t* server, player_t* thrower, player_t* victim, vector3f_t at, int damage)
+{
+    float off[3] = {victim->movement.position.x - at.x, victim->movement.position.y - at.y,
+                    victim->movement.position.z - at.z};
+    if (fabsf(off[0]) >= BLAST_REACH || fabsf(off[1]) >= BLAST_REACH || fabsf(off[2]) >= BLAST_REACH) {
+        return;
+    }
+    const vector3f_t* body = &victim->movement.position;
+    int               sight = 0;
+    if (physics_can_see(server, body->x, body->y, body->z, at.x, at.y, at.z)) {
+        sight = 1;
+    }
+    evt_log(thrower, "grenade_blast", "victim=%s at=%.1f,%.1f,%.1f dist=%.1f sight=%d damage=%d", victim->name, at.x,
+            at.y, at.z, sqrtf(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]), sight, damage);
+}
+
+/* Replaces the 3x3 column of cells (in x,y) at height z around the blast. */
+static void _dig_layer(server_t* server, map_store_t* map, vector3f_t pos, int z)
+{
+    int west  = (int) floorf(pos.x - 1);
+    int north = (int) floorf(pos.y - 1);
+    for (int x = west; x < west + 3; x++) {
+        for (int y = north; y < north + 3; y++) {
+            if (valid_pos_3f(server, (float) x, (float) y, (float) z)) {
+                map_set_air(map, x, y, z);
+                proto10_world_cell(server, x, y, z, P10_WORLD_CAUSE_PLAYER);
+            }
+        }
+    }
+}
+
+/* Digs the 3x3x3 cube round the grenade (when allowed) and then checks the
+   surroundings for structures left floating. */
+static void grenade_terrain(server_t* server, vector3f_t pos, int may_dig)
+{
+    map_store_t* map = &server->s_map.map;
+    int          col_x = (int) pos.x;
+    int          col_y = (int) pos.y;
+    int          z_hi  = (int) (pos.z + 1);
+
+    for (int z = (int) (pos.z - 1); z <= z_hi; z++) {
+        if (z >= BLAST_FLOOR_Z) {
+            continue;
+        }
+        if (may_dig && z >= 0 && z < map->size_z) {
+            _dig_layer(server, map, pos, z);
+        }
+        vector3i_t* ring = getGrenadeNeighbors((vector3i_t){col_x, col_y, z});
+        for (int i = 0; i < NEIGHBOR_COUNT; i++) {
+            if (valid_pos_v3i(server, ring[i])) {
+                check_node(server, ring[i]);
+            }
+        }
+    }
+}
+
+static void explode_grenade(server_t* server, player_t* player, grenade_t* g)
+{
+    int may_dig = 0;
+    if (!(gamemode_player_rules(server, player) & GM_RULE_NO_DESTROY) &&
+        gamemode_grenade_can_destroy(server, g->position)) {
+        may_dig = plugins_on_destroy(server, player, (int) g->position.x, (int) g->position.y, (int) g->position.z,
+                                     "grenade");
+    }
+    plugins_on_explode(server, player, g->position.x, g->position.y, g->position.z);
+
+    player_t *victim, *victim_next;
+    HASH_ITER(hh, server->players, victim, victim_next)
+    {
+        if (victim->state != STATE_READY) {
+            continue;
+        }
+        uint8_t dmg = get_grenade_damage(server, victim, g);
+        log_grenade_hit(server, player, victim, g->position, dmg);
+        if (dmg > 0) {
+            send_set_hp(server, player, victim, dmg, 1, KILL_REASON_GRENADE, BLAST_RESPAWN_SECS, 1, g->position);
+        }
+    }
+
+    grenade_terrain(server, g->position, may_dig);
+
+    proto10_objects_grenade(server, player, g->position);
+    proto10_entities_grenade_exploded(server, player, g);
+    g->sent = 0;
+    DL_DELETE(player->grenade, g);
+    free(g);
+    gamemode_terrain_changed(server, 0);
+}
+
 void handle_grenade(server_t* server, player_t* player)
 {
-    grenade_t* grenade;
-    grenade_t* tmp;
     if (player->state == STATE_DISCONNECTED) {
-        grenade_t* elt;
-        uint32_t   counter = 0;
-        DL_COUNT(player->grenade, elt, counter);
-        if (counter == 0) {
+        grenade_t* probe;
+        int        pending = 0;
+        DL_COUNT(player->grenade, probe, pending);
+        if (pending == 0) {
             HASH_DELETE(hh, server->players, player);
             free(player);
             return;
         }
     }
-    DL_FOREACH_SAFE(player->grenade, grenade, tmp)
+
+    grenade_t *g, *following;
+    DL_FOREACH_SAFE(player->grenade, g, following)
     {
-        if (grenade->sent) {
-            physics_move_grenade(server, grenade, &server->physics);
-            if ((get_nanos() - grenade->time_since_sent) / 1000000000.f >= grenade->fuse) {
-                uint8_t allowToDestroy = 0;
-                if (!(gamemode_player_rules(server, player) & GM_RULE_NO_DESTROY) &&
-                    gamemode_grenade_can_destroy(server, grenade->position) &&
-                    plugins_on_destroy(server, player, (int) grenade->position.x, (int) grenade->position.y,
-                                       (int) grenade->position.z, "grenade"))
-                {
-                    allowToDestroy = 1;
-                }
-                plugins_on_explode(server, player, grenade->position.x, grenade->position.y, grenade->position.z);
-                player_t *connected_player, *tmp_player;
-                HASH_ITER(hh, server->players, connected_player, tmp_player)
-                {
-                    if (connected_player->state == STATE_READY) {
-                        uint8_t value = get_grenade_damage(server, connected_player, grenade);
-                        _grenade_blast_log(server, player, connected_player, grenade->position, value);
-                        if (value > 0) {
-                            send_set_hp(server, player, connected_player, value, 1, 3, 5, 1, grenade->position);
-                        }
-                    }
-                }
-                float x = grenade->position.x;
-                float y = grenade->position.y;
-                for (int z = grenade->position.z - 1; z <= grenade->position.z + 1; ++z) {
-                    if (z < 62 &&
-                        (x >= 0 && x <= server->s_map.map.size_x && x - 1 >= 0 && x - 1 <= server->s_map.map.size_x &&
-                         x + 1 >= 0 && x + 1 <= server->s_map.map.size_x) &&
-                        (y >= 0 && y <= server->s_map.map.size_y && y - 1 >= 0 && y - 1 <= server->s_map.map.size_y &&
-                         y + 1 >= 0 && y + 1 <= server->s_map.map.size_y))
-                    {
-                        if (allowToDestroy && (z >= 0 && z < server->s_map.map.size_z)) {
-                            // This is cause casting float to int produces an edge case where
-                            // float < 0 rounds to value closer to 0. Which for -0.(>0) is bad
-                            int x_rounded = floorf(x - 1);
-                            int y_rounded = floorf(y - 1);
-                            for (int X = x_rounded; X < x_rounded + 3; ++X) {
-                                for (int Y = y_rounded; Y < y_rounded + 3; ++Y)
-                                { // I hate nested loops as any other C dev but here they do not cost that much perf
-                                    if (valid_pos_3f(server, X, Y, z))
-                                    {
-                                        map_set_air(&server->s_map.map, X, Y, z);
-                                        proto10_world_cell(server, X, Y, z, P10_WORLD_CAUSE_PLAYER);
-                                    }
-                                }
-                            }
-                        }
-                        vector3i_t pos;
-                        pos.x = grenade->position.x;
-                        pos.y = grenade->position.y;
-                        pos.z = grenade->position.z;
-
-                        vector3i_t* neigh = getGrenadeNeighbors(pos);
-
-                        for (int index = 0; index < 54; ++index) {
-                            if (valid_pos_v3i(server, neigh[index])) {
-                                check_node(server, neigh[index]);
-                            }
-                        }
-                    }
-                }
-                proto10_objects_grenade(server, player, grenade->position);
-                proto10_entities_grenade_exploded(server, player, grenade);
-                grenade->sent = 0;
-                DL_DELETE(player->grenade, grenade);
-                free(grenade);
-                gamemode_terrain_changed(server, 0);
+        if (g->sent) {
+            physics_move_grenade(server, g, &server->physics);
+            double elapsed = (double) (get_nanos() - g->time_since_sent) / 1e9;
+            if (elapsed >= (double) g->fuse) {
+                explode_grenade(server, player, g);
             }
         }
     }

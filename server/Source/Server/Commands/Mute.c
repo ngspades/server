@@ -1,68 +1,62 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/ParseConvert.h>
 #include <Server/Server.h>
 #include <Util/Checks/PlayerChecks.h>
 #include <Util/Notice.h>
 #include <uthash/uthash.h>
 
-/* the player the command names; invalid says the argument was no player id
-   at all, which the callers word apart from an id nobody holds */
-static player_t* _mute_target(server_t* server, command_args_t arguments, uint8_t* invalid)
+/* The player a "/mute #id" style command names. Returns 0 after telling the
+   caller what was wrong, or when the target is still joining (nothing to do);
+   1 with *target set otherwise. */
+static int resolve_target(server_t* server, command_args_t arguments, player_t** target)
 {
     uint8_t id = 33;
-    *invalid   = 0;
     if (arguments.argc != 2 || !parse_player(arguments.argv[1], &id, NULL)) {
-        *invalid = 1;
-        return NULL;
+        send_server_notice(arguments.player,
+                           arguments.console,
+                           "You did not enter ID or entered incorrect argument");
+        return 0;
     }
-    player_t* player;
-    HASH_FIND(hh, server->players, &id, sizeof id, player);
-    return player;
+    player_t* found = NULL;
+    HASH_FIND(hh, server->players, &id, sizeof(uint8_t), found);
+    if (found == NULL) {
+        send_server_notice(arguments.player, arguments.console, "ID not in range or player doesnt exist");
+        return 0;
+    }
+    if (!is_past_join_screen(found)) {
+        return 0;
+    }
+    *target = found;
+    return 1;
 }
 
+/* /adminmute #id: allows or forbids a player to use /admin */
 void cmd_admin_mute(void* p_server, command_args_t arguments)
 {
-    server_t* server  = (server_t*) p_server;
-    uint8_t   invalid = 0;
-    player_t* player  = _mute_target(server, arguments, &invalid);
-    if (invalid) {
-        send_server_notice(arguments.player, arguments.console, "You did not enter ID or entered incorrect argument");
+    player_t* target;
+    if (!resolve_target((server_t*) p_server, arguments, &target)) {
         return;
     }
-    if (player == NULL) {
-        send_server_notice(arguments.player, arguments.console, "ID not in range or player doesnt exist");
-        return;
-    }
-    if (!is_past_join_screen(player)) {
-        return;
-    }
-    player->admin_muted = player->admin_muted ? 0 : 1;
-    if (player->admin_muted) {
-        send_server_notice(arguments.player, arguments.console, "%s has been admin muted", player->name);
-    } else {
-        send_server_notice(arguments.player, arguments.console, "%s has been admin unmuted", player->name);
-    }
+    target->admin_muted = !target->admin_muted;
+    send_server_notice(arguments.player,
+                       arguments.console,
+                       target->admin_muted ? "%s has been admin muted" : "%s has been admin unmuted",
+                       target->name);
 }
 
+/* /mute #id: silences or frees a player's chat */
 void cmd_mute(void* p_server, command_args_t arguments)
 {
-    server_t* server  = (server_t*) p_server;
-    uint8_t   invalid = 0;
-    player_t* player  = _mute_target(server, arguments, &invalid);
-    if (invalid) {
-        send_server_notice(arguments.player, arguments.console, "You did not enter ID or entered incorrect argument");
+    server_t* server = (server_t*) p_server;
+    player_t* target;
+    if (!resolve_target(server, arguments, &target)) {
         return;
     }
-    if (player == NULL) {
-        send_server_notice(arguments.player, arguments.console, "ID not in range or player doesnt exist");
-        return;
-    }
-    if (!is_past_join_screen(player)) {
-        return;
-    }
-    player->muted = player->muted ? 0 : 1;
-    if (player->muted) {
-        broadcast_server_notice(server, arguments.console, "%s has been muted", player->name);
-    } else {
-        broadcast_server_notice(server, arguments.console, "%s has been unmuted", player->name);
-    }
+    target->muted = !target->muted;
+    broadcast_server_notice(server,
+                            arguments.console,
+                            target->muted ? "%s has been muted" : "%s has been unmuted",
+                            target->name);
 }

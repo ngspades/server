@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Unit test of the 0.75 server's protocol extensions
  * (server/Source/Server/Legacy/Ext075.c): it feeds ExtInfo answers,

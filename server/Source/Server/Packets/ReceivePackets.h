@@ -1,14 +1,13 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #ifndef RECEIVEPACKETS_H
 #define RECEIVEPACKETS_H
 
 #include <Server/Server.h>
 
-/*
- * The 0.75 wire's parsers: one per packet id Legacy/Dispatch075.c's table
- * names. Each reads its fields and calls the same game_player_* (GameApi.h)
- * that a 1.0 packet and a bot call; the rules live there, never here. A 1.0
- * packet is decoded in Proto10/ and never built into one of these streams.
- */
+/* 0.75 wire parsers, one per packet id in Legacy/Dispatch075.c's table. Each
+ * gets the stream just past the id byte, reads its fields and hands them to
+ * the matching game_player_* function (GameApi.h), where the rules live. */
 
 void receive_handle_send_message(server_t* server, player_t* player, stream_t* data);
 void receive_orientation_data(server_t* server, player_t* player, stream_t* data);

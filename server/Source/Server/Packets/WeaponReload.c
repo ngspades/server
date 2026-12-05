@@ -1,7 +1,9 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #include <Server/GameApi.h>
+#include <Server/Legacy/Wire075.h>
 #include <Server/Packets/ReceivePackets.h>
 #include <Server/Plugins.h>
-#include <Server/Legacy/Wire075.h>
 #include <Server/Profile.h>
 #include <Server/Proto10/Bridge.h>
 #include <Server/Server.h>
@@ -9,35 +11,40 @@
 #include <Util/Log.h>
 #include <Util/Nanos.h>
 
-/* A reload. The server keeps its own clip; the trigger is released and the
-   others are told (a 0.75 client hears the sound, a 1.0 one gets the entity
-   event), so a body that reloads looks like it. */
-void game_player_reload(server_t* server, player_t* player)
+/* Mark the player as mid-reload and tell whoever needs to know, according to
+ * the wire profile in use. */
+static void _begin_reload(server_t* server, player_t* shooter)
 {
-    player->primary_fire   = 0;
-    player->secondary_fire = 0;
+    shooter->reloading                 = 1;
+    shooter->timers.since_reload_start = get_nanos();
 
-    if (player->weapon_reserve == 0 || player->reloading) {
-        return;
-    }
-    player->reloading                 = 1;
-    player->timers.since_reload_start = get_nanos();
-    /* the others hear it: nobody was told, and a bot never seemed to reload */
-    if (profile_is_075()) {
-        legacy_send_weapon_reload(server, player, 1);
+    if (!profile_is_075()) {
+        proto10_bridge_reload(server, shooter);
     } else {
-        proto10_bridge_reload(server, player);
+        legacy_send_weapon_reload(server, shooter, 1);
     }
-    plugins_on_reload(server, player);
+    plugins_on_reload(server, shooter);
 }
 
-/* WeaponReload (28): the player's id, then the client's clip and reserve,
-   which the server does not trust (it keeps its own counts) */
+void game_player_reload(server_t* server, player_t* player)
+{
+    /* any reload request also releases both triggers */
+    player->secondary_fire = 0;
+    player->primary_fire   = 0;
+
+    int can_reload = player->weapon_reserve != 0 && !player->reloading;
+    if (can_reload) {
+        _begin_reload(server, player);
+    }
+}
+
+/* Only the leading id byte is consumed; whatever ammunition counts follow it
+ * come from the client and are never looked at. */
 void receive_weapon_reload(server_t* server, player_t* player, stream_t* data)
 {
-    uint8_t ID = stream_read_u8(data);
-    if (player->id != ID) {
-        LOG_WARNING("Assigned ID: %d doesnt match sent ID: %d in weapon reload packet", player->id, ID);
+    uint8_t claimed_id = stream_read_u8(data);
+    if (claimed_id != player->id) {
+        LOG_WARNING("Player %s (#%hhu) sent a reload with id #%hhu", player->name, player->id, claimed_id);
     }
     game_player_reload(server, player);
 }

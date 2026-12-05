@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
 	The classes of the next gen CTF (ngctf), after Jagex's Ace of Spades
 	(2012): Commando, Rocketeer, Marksman, Miner. Shared by the server (what

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 #include <Server/EventLog.h>
 #include <Server/MapMeta/MapMeta.h>
 #include <Server/Packets/Packets.h>
@@ -46,7 +46,7 @@ void* mm_alloc(size_t n)
     n = (n + 15) & ~(size_t) 15;
     if (pool == NULL || pool->used + n > pool->size) {
         size_t        size  = n > 65536 ? n : 65536;
-        pool_block_t* block = spadesx_calloc(1, sizeof(pool_block_t) + size);
+        pool_block_t* block = ng_calloc(1, sizeof(pool_block_t) + size);
         block->next         = pool;
         block->size         = size;
         pool                = block;

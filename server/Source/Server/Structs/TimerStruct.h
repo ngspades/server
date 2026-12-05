@@ -1,10 +1,12 @@
-#ifndef TIMERSTRUCT_H
-#define TIMERSTRUCT_H
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
+#pragma once
 
 #include <Util/Types.h>
 
-typedef struct timers
-{
+/* Per-player stamps (game clock, ns); 0 means never. */
+typedef struct timers {
     uint64_t time_since_last_wu;
     uint64_t since_last_base_enter;
     uint64_t since_last_base_enter_restock;
@@ -12,7 +14,7 @@ typedef struct timers
     uint64_t since_last_shot;
     uint64_t since_previous_shot;
     uint64_t since_last_block_dest_with_gun;
-    uint64_t gun_hit_due; /* protocol 1.0: when the gun's next block hit is due (WeaponChecks.c) */
+    uint64_t gun_hit_due;
     uint64_t since_last_block_dest;
     uint64_t since_last_block_plac;
     uint64_t since_last_3block_dest;
@@ -28,12 +30,9 @@ typedef struct timers
     uint64_t since_last_water_damage;
 } timers_t;
 
-typedef struct global_timers
-{
+typedef struct global_timers {
     uint64_t update_time;
     uint64_t last_update_time;
     uint64_t time_since_start;
     float    time_since_start_simulated;
 } global_timers_t;
-
-#endif

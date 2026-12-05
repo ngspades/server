@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * Cooperative fortifications for the bots: castle rings, bunkers and
  * watchtowers raised by a team where its objective is. The shapes are

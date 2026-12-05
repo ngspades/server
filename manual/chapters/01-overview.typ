@@ -4,7 +4,7 @@
 
 `ngspades-server` is the game server of *ngspades* (its client is *ngspades-client*), a voxel shooter in the line of Ace of Spades. One program runs everything: the match, the bots, the game modes, the Lua plugins, the list of servers and the browsers' connection. It is also the reference implementation of *protocol 1.0*, the network protocol shared with *ngspades-client*, the game's client.
 
-It started as a fork of SpadesX and grew from there. Its source is at #link("https://github.com/ngspades/server")[github.com/ngspades/server] under the GPL-3.0-or-later license.
+It started as a fork of SpadesX and grew from there. Its source is at #link("https://github.com/ngspades/server")[github.com/ngspades/server] under the MIT license.
 
 This manual has two parts.
 

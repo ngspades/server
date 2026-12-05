@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /* Generated player names, shared by the client (a name for a fresh install,
    the Settings button) and the server (bot names, "Bot_" + a name), so both
    draw from the same words. Header only. */

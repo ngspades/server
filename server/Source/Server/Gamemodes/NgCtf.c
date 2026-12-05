@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     Next gen capture the flag (ngctf, gamemode 6): classic CTF's rules and
     bots (Ctf.c, through CtfInternal.h) with every GM_FEAT_* on top, the

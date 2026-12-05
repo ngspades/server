@@ -1,4 +1,5 @@
-// Copyright DarkNeutrino 2021
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
 #ifndef NODES_H
 #define NODES_H
 

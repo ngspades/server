@@ -1,3 +1,6 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 ngspades contributors */
+
 #include <Server/ParseConvert.h>
 #include <Server/Server.h>
 #include <Server/Structs/ServerStruct.h>
@@ -5,65 +8,62 @@
 #include <Util/Notice.h>
 #include <stdio.h>
 
-/* the client a connection's letter stands for, in words; a letter we know
-   nothing of is the Voxlap of the original game. 'B' is BetterSpades'
-   letter, which our client still sends */
-static void clin_client_name(char letter, char* out, size_t size)
+/* id used as the starting point when the console runs the command */
+#define CONSOLE_START_ID 33
+
+/* version handshake letter -> client product name */
+static const char* client_name(char code)
 {
-    const char* name = "Voxlap";
-    if (letter == 'o') {
-        name = "OpenSpades";
-    } else if (letter == 'B') {
-        name = GAME_NAME;
+    if (code == 'o') {
+        return "OpenSpades";
     }
-    snprintf(out, size, "%s", name);
+    return code == 'B' ? GAME_NAME : "Voxlap";
 }
 
-/* the player an id names, NULL for an id no connection holds */
-static player_t* clin_player_by_id(server_t* server, uint8_t id)
+static player_t* find_visible(server_t* server, uint8_t wanted)
 {
-    if (id >= server->protocol.max_players) {
-        return NULL;
+    player_t* found = NULL;
+    if (wanted < server->protocol.max_players) {
+        HASH_FIND(hh, server->players, &wanted, sizeof(uint8_t), found);
     }
-    player_t* player = NULL;
-    HASH_FIND(hh, server->players, &id, sizeof(id), player);
-    return player;
+    if (found != NULL && !is_past_join_screen(found)) {
+        found = NULL;
+    }
+    return found;
 }
 
+/* /client and /clin [#id]: which client and version a player runs */
 void cmd_clin(void* p_server, command_args_t arguments)
 {
-    server_t* server    = (server_t*) p_server;
-    uint8_t   player_id = arguments.console ? 33 : arguments.player->id;
+    server_t* server = (server_t*) p_server;
+    uint8_t   wanted = arguments.console ? CONSOLE_START_ID : arguments.player->id;
+    const int has_id = arguments.argc == 2;
 
     if (arguments.argc > 2) {
         send_server_notice(arguments.player, arguments.console, "Too many arguments");
         return;
     }
-    if (arguments.console && arguments.argc != 2) {
-        /* a console has no body of its own to look up */
+    if (arguments.console && !has_id) {
         send_server_notice(arguments.player, arguments.console, "No ID given");
         return;
     }
-    if (arguments.argc == 2 && !parse_player(arguments.argv[1], &player_id, NULL)) {
+    if (has_id && !parse_player(arguments.argv[1], &wanted, NULL)) {
         send_server_notice(arguments.player, arguments.console, "Invalid ID. Wrong format");
         return;
     }
 
-    player_t* player = clin_player_by_id(server, player_id);
-    if (player == NULL || !is_past_join_screen(player)) {
+    const player_t* subject = find_visible(server, wanted);
+    if (subject == NULL) {
         send_server_notice(arguments.player, arguments.console, "Invalid ID. Player doesnt exist");
         return;
     }
-
-    char client[32];
-    clin_client_name(player->client, client, sizeof client);
     send_server_notice(arguments.player,
                        arguments.console,
                        "Player %s is running %s version %d.%d.%d on %s",
-                       player->name,
-                       client,
-                       player->version_major,
-                       player->version_minor,
-                       player->version_revision,
-                       player->os_info);
+                       subject->name,
+                       client_name(subject->client),
+                       subject->version_major,
+                       subject->version_minor,
+                       subject->version_revision,
+                       subject->os_info);
 }

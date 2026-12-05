@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
     Roles: the mode's goal for a bot, its gun, the posts of the guard and the
     campers and where they stand.

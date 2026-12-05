@@ -1,5 +1,5 @@
 // Copyright (c) 2026 ngspades contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT
 /*
  * The machine gun emplacement, the Commando's streak perk (it replaced the
  * revive): its size, reach and fire, shared by the server (it places it,
