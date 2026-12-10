@@ -89,8 +89,9 @@ every number in #repo("docs/map-memory.md")):
 )
 
 On the wire the same choice shows up as size: the maps in
-#link(u-maps)[github.com/ngspades/maps] are about a seventh as many bytes as
-ngmap as they were as VXL. Decoding a large ngmap also leaves allocator
+#link(u-maps)[github.com/ngspades/maps] total about a seventh as many
+bytes as ngmap at quality 100 as they did as VXL. Why the codec achieves
+that — and what it trades for it — is #ch("21-ngmap")[ngmap: the map codec]. Decoding a large ngmap also leaves allocator
 memory behind (the decoder's own model, freed but kept by the allocator) —
 tens of MiB on a 1024 map — which is part of why a freshly loaded server's
 resident size is the map plus a constant, and why decoding straight into the
