@@ -21,4 +21,5 @@
   (file: "18-map-memory", title: "The map in memory", part: "How it works"),
   (file: "19-bots-design", title: "Bots: how they decide", part: "How it works"),
   (file: "20-plan-075-server", title: "The 0.75 profile", part: "How it works"),
+  (file: "21-ngmap", title: "ngmap: the map codec", part: "How it works"),
 )
