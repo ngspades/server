@@ -1,8 +1,10 @@
 # Plan: the 0.75 server profile (decisions taken, to be reviewed)
 
-> **Implemented (2026-10-23)**, all sections, see CONTRIBUTING.md "The 0.75
-> profile" for what is in the code and what is still open (0.76's map
-> cache, the browser and TURN tried for real, the CI smoke join).
+> **Implemented (2026-10-23)**, all sections, see [CONTRIBUTING.md](https://github.com/ngspades/server/blob/main/CONTRIBUTING.md)
+> "The 0.75 profile" for what is in the code and what is still open (0.76's map
+> cache, the browser and TURN tried for real, the CI smoke join). The wire is
+> [protocol 0.75 in the protocol documentation](https://ngspades.github.io/protocol/protocol075);
+> the implementation is [`server/Source/Server/Legacy/`](https://github.com/ngspades/server/tree/main/server/Source/Server/Legacy).
 
 > **Status: the seven design decisions are taken (see section 0).** What is
 > left is the work, and a short list of consequences that still need an answer

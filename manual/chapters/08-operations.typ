@@ -45,7 +45,7 @@ A few lines every owner meets:
 
 == Updating
 
-*Installed by the script*: rerun it with `--reset`. It downloads the newest `ngspades-server-v*` release and keeps your `config.toml` (answer "keep the current settings"), then `systemctl restart ngspades-server`.
+*Installed by the script* (#repo("tools/install_server.sh")): rerun it with `--reset`. It downloads the newest `ngspades-server-v*` release and keeps your `config.toml` (answer "keep the current settings"), then `systemctl restart ngspades-server`.
 
 *From an archive*: unpack the new one over the folder, but keep `Resources/config.toml`, `config-075.toml`, `Bans.json`, `master.key` and `webrtc.pem`. Compare your config with the new shipped one: a new key is only a warning when you lack it (every key has a default), and `--check-config` tells you what the server no longer reads.
 
@@ -76,7 +76,7 @@ Keep a copy of: `Resources/config*.toml` (your settings), `Bans.json`, `master.k
 - *Plugins* are code. The sandbox gives them no files, no OS and no network unless `allow_hosts` lists a host, and the dangerous calls are opt-in (`allow_map_change`, `allow_commands`). Still read a plugin before you load it; keep secrets (tokens) in its `[plugins.<name>]` section, never in the file.
 - *Maps and plugin data downloaded are never executed.* The `.txt` map metadata is parsed by the server and never run as Python.
 - *DDoS*: a host with network filtering is the only defence against a volume attack (see #ch("07-network")[Network]).
-- Report a vulnerability as `SECURITY.md` of the repository says.
+- Report a vulnerability as #repo("SECURITY.md") of the repository says (and #repo("CONTRIBUTING.md")[CONTRIBUTING] says how the code is organised and tested).
 
 == Troubleshooting
 
@@ -89,7 +89,7 @@ Keep a copy of: `Resources/config*.toml` (your settings), `Bans.json`, `master.k
   [Offers from browsers fail with `Failed to gather local ICE candidates`], [A leftover server on the WebRTC port (`lsof -iUDP:32888`), or no route for UDP.],
   [`Map 'X' could not be downloaded`], [The machine needs https to `raw.githubusercontent.com`; or copy the map folder into `Resources/maps/`, or use `--maps-dir`. `[maps] download = false` plays only what is there. A name may be an alias: check `maps/aliases.json`.],
   [`Map 'X' does not suit the ngctf mode` and it leaves the rotation], [ngCTF plays only maps whose spawns are 200 blocks apart; pick another mode or map. An empty rotation takes the mode's catalog.],
-  [`Plugin X: no Resources/plugins/X.lua`], [The plugin is named in `load` but the file is missing (`EVT plugin action=missing`). Copy it from github.com/ngspades/plugins. For `server_tools` see the appendix.],
+  [`Plugin X: no Resources/plugins/X.lua`], [The plugin is named in `load` but the file is missing (`EVT plugin action=missing`). Copy it from #link(u-plugins)[github.com/ngspades/plugins]. For `server_tools` see the appendix.],
   [`EVT plugin action=refused name=X why=profile`], [The plugin declared `game.supported_profiles(...)` without the running profile, or the config's `[plugins.X] profiles` excludes it. Not an error; run the right profile or edit the list. `from=config` or `from=script` says which.],
   [`EVT plugin action=error plugin=X in=...`], [The plugin raised a Lua error or ran too long; it is off until the next map, and the game and other plugins go on. The `msg=` has the Lua error with file and line.],
   [`plugin ... game.set_map` returns `false, "[plugins] allow_map_change is false"`], [The dangerous calls are opt-in: set `allow_map_change = true` or list the command in `allow_commands`.],

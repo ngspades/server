@@ -3,7 +3,9 @@
 A TCP connection that runs the server's console commands, for a tool that
 manages the server: [sadctl](https://github.com/ngspades/sadctl) (which
 offers an MCP endpoint for AI agents on top of it), a monitor, a script.
-Nothing else is in the server: no HTTP, no JSON-RPC, no tokens.
+Nothing else is in the server: no HTTP, no JSON-RPC, no tokens. The
+manual's [Administration](https://ngspades.github.io/server/06-administration.html)
+chapter is the short version of this note.
 
 ## Turning it on
 
@@ -42,7 +44,9 @@ Text, one line at a time (1000 bytes at most).
    player with id, team, bot, alive, hp, kills, deaths, assists, captures,
    score, ip and ping).
 
-`/shutdown`, `/login` and `/logout` are refused. A quiet connection is closed
+`/shutdown`, `/login` and `/logout` are refused. Commands a plugin adds with
+`game.command` are not available here (they answer `no such command`): the
+remote console runs the server's own commands. A quiet connection is closed
 after a minute. One client is served at a time; a line is run on the server's
 tick (5 s at most to answer). Every line is written to the admin audit
 (`logs/admin.log`, `actor=rcon`) and the event log (`EVT rcon`).

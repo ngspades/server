@@ -1,8 +1,10 @@
 # Bots
 
 How the bots of ngspades play. This is what a player meets in a
-match and what a server owner can count on. CONTRIBUTING.md holds the code-level
-notes: the files, the log lines and the bugs already fixed.
+match and what a server owner can count on. [CONTRIBUTING.md](https://github.com/ngspades/server/blob/main/CONTRIBUTING.md)
+holds the code-level notes: the files, the log lines and the bugs already fixed.
+The owner's chapter is [Bots in the manual](https://ngspades.github.io/server/05-bots.html);
+this note is the design under it.
 
 Bots are server-side players. They join, spawn, shoot, dig and build through
 the same paths as a client, and the server validates every action the same
@@ -10,7 +12,7 @@ way: walls cost real blocks, digs respect the spade's delays, a hit needs a
 real ray. They only play while a human is in the match.
 
 Every bot is named `Bot_` plus a generated name (`Bot_SwiftFox`). The words
-are the ones the client uses to name players (`common/names/names.h`).
+are the ones the client uses to name players ([`common/names/names.h`](https://github.com/ngspades/server/blob/main/common/names/names.h)).
 
 ## Seeing and hearing
 

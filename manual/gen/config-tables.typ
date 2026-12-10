@@ -441,7 +441,7 @@ Read by the 0.75 profile only.
 
 #config-table((
   (`enabled`, `bool`, `true`, [Announce to the public 0.75 master. #raw("SP_MASTER=0") turns it off.], [both], "-"),
-  (`address`, `string`, `"67.205.183.163:32886"`, [The 0.75 master's #raw("ip:port").], [both], "-"),
+  (`address`, `array`, `["67.205.183.163:32886", "66.135.15.57:32886"]`, [The 0.75 master's #raw("ip:port").], [both], "-"),
 ))
 
 === `[profile]`

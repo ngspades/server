@@ -2,7 +2,7 @@
 
 == The player table
 
-Every event and `game.players()` hands out *player tables*. A player table is a snapshot taken when it was handed out: its fields do not change afterwards. To read a player again later, call `game.player(id)`. A table has a metatable that gives it the methods below, which act on the live player through its `id`; calling one on a player who has left raises `that player has left`.
+Every event and `game.players()` hands out *player tables*. A player table is a snapshot taken when it was handed out: its fields do not change afterwards. To read a player again later, call `game.player(id)`. A table has a metatable that gives it the methods below, which act on the live player through its `id`; calling one on a player who has left raises `that player has left`. The table is built in #repo("server/Source/Server/Plugins.c"); events arrive through #repo("server/Source/Server/Events.c") (#ch("10-plugins-events")[Plugin events]).
 
 Positions use map coordinates: `x`, `y` along the ground, `z` growing downwards, and the player's `z` is its hip (the floor under a standing player is about `z + 2.4`).
 

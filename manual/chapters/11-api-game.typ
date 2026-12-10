@@ -1,6 +1,6 @@
 #import "/template.typ": *
 
-The global table `game` holds every function the server gives a plugin. Conventions used by all entries:
+The global table `game` holds every function the server gives a plugin. They are implemented in #repo("server/Source/Server/Plugins.c") (and, for game modes, #repo("server/Source/Server/Gamemodes/LuaMode.c")); the ones marked *verified by running* were exercised by #repo("manual/tests/apitest.lua") and its companions on a real server (#ch("14-appendix")[Appendix]). Conventions used by all entries:
 
 - *Coordinates* are map coordinates. `x` and `y` run along the ground; *`z` grows downwards*, `z = 0` is the top of the world and the water is the bottom layer (`z = 63` on a 64-high map). A player's `x, y, z` is its hip.
 - A *team* argument is `1` or `2` (blue, green by default); anything else raises `a team is 1 or 2`. Teams in player tables are `1`, `2`, or `0` for spectators.

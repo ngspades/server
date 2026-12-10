@@ -1,7 +1,11 @@
 # Hosting a server
 
 This guide is for someone renting a machine to run a public server. The steps
-below are automated by `tools/install_server.sh`.
+below are automated by [`tools/install_server.sh`](https://github.com/ngspades/server/blob/main/tools/install_server.sh).
+The manual's [Installing and first start](https://ngspades.github.io/server/02-install.html)
+and [Operations](https://ngspades.github.io/server/08-operations.html) chapters
+cover the same ground; several instances on one machine are
+[sadctl](https://github.com/ngspades/sadctl)'s job.
 
 ## Quick start with the install script
 
@@ -9,8 +13,10 @@ below are automated by `tools/install_server.sh`.
 curl -fsSL https://raw.githubusercontent.com/ngspades/server/main/tools/install_server.sh -o install_server.sh && bash install_server.sh
 ```
 
-The repository is private today, so until it is public run the script from a
-checkout and use `--binary <path>` or `--from-source`.
+Releases are published on tags named `ngspades-server-v*` in
+[ngspades/server](https://github.com/ngspades/server) (see its
+[releases page](https://github.com/ngspades/server/releases)); until one is
+published, use Docker or build from source (`--from-source`).
 
 The script runs seven steps:
 
@@ -160,7 +166,10 @@ server's folder is its identity on the list: back it up and keep it secret.
 
 ## Docker instead
 
-See README's "The server in Docker" section. The two compose commands are:
+See the [README](https://github.com/ngspades/server) ("Building" and
+"Running"); the files are [`server/docker-compose.yml`](https://github.com/ngspades/server/blob/main/server/docker-compose.yml)
+and [`server/Dockerfile`](https://github.com/ngspades/server/blob/main/server/Dockerfile).
+The two compose commands are:
 
 ```
 cd server

@@ -1,9 +1,9 @@
 #import "/template.typ": *
 
-This part of the manual is the contract between a Lua plugin and the server. It is written from the server's C code (`server/Source/Server/Plugins.c`, `Gamemodes/LuaMode.c` and the places that ask the plugins) and checked by running a real server with a test plugin: each entry says whether it was *verified by running* or taken *from the C code*. A coverage check (`make check` in the `manual/` folder) fails when a name the sandbox exposes has no entry here.
+This part of the manual is the contract between a Lua plugin and the server. It is written from the server's C code (#repo("server/Source/Server/Plugins.c"), #repo("server/Source/Server/Gamemodes/LuaMode.c") and the places that ask the plugins) and checked by running a real server with a test plugin: each entry says whether it was *verified by running* or taken *from the C code*. A coverage check (`make check` in the `manual/` folder) fails when a name the sandbox exposes has no entry here.
 
 #note[
-  Plugins need a server built with Lua 5.4 (`ENABLE_LUA`). Community plugins live in #link("https://github.com/ngspades/plugins")[github.com/ngspades/plugins], which also keeps a shorter `docs/api.md`. Where the two differ, this reference follows the C code; the appendix lists the differences found.
+  Plugins need a server built with Lua 5.4 (`ENABLE_LUA`). Community plugins live in #link(u-plugins)[github.com/ngspades/plugins] (examples in its #link("https://github.com/ngspades/plugins/tree/main/examples")[`examples/`]), which also keeps a shorter #link("https://github.com/ngspades/plugins/blob/main/docs/api.md")[`docs/api.md`]. Where the two differ, this reference follows the C code; the appendix lists the differences found.
 ]
 
 == A plugin is a file that returns a table

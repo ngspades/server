@@ -2,9 +2,9 @@
 
 == What this is
 
-`ngspades-server` is the game server of *ngspades* (its client is *ngspades-client*), a voxel shooter in the line of Ace of Spades. One program runs everything: the match, the bots, the game modes, the Lua plugins, the list of servers and the browsers' connection. It is also the reference implementation of *protocol 1.0*, the network protocol shared with *ngspades-client*, the game's client.
+`ngspades-server` is the game server of *ngspades* (its client is #link(u-client)[*ngspades-client*, the Shoot and Destroy client]), a voxel shooter in the line of Ace of Spades. One program runs everything: the match, the bots, the game modes, the Lua plugins, the list of servers and the browsers' connection. It is also the reference implementation of *protocol 1.0*, the network protocol shared with the client, documented at #link(u-protocol)[ngspades.github.io/protocol] (#link(u-protocol-repo)[github.com/ngspades/protocol]).
 
-It started as a fork of SpadesX and grew from there. Its source is at #link("https://github.com/ngspades/server")[github.com/ngspades/server] under the MIT license.
+It started as a fork of #link("https://github.com/SpadesX/SpadesX")[SpadesX] and grew from there. Its source is at #link("https://github.com/ngspades/server")[github.com/ngspades/server] under the MIT license (#repo("LICENSE")).
 
 This manual has two parts.
 
@@ -28,7 +28,7 @@ One binary, two profiles. The profile decides which protocol the server speaks a
   [Data folder], [the root], [`data-075/` in the root],
   [Players], [up to 128], [up to 32],
   [Maps], [512 x 512 or 1024 x 1024], [512 x 512],
-  [Game modes], [capture the flag (two flavours), team deathmatch, king of the hill, territory control, zombies, arena, Plant the Bomb, Babel, creative, and Lua modes], [capture the flag and Babel, and Lua modes made for it],
+  [Game modes], [capture the flag (two flavours), team deathmatch, king of the hill, territory control, zombies, arena, Plant the Bomb, Babel, creative, and Lua modes], [capture the flag, territory control and Babel, and Lua modes that declare 0.75 support],
   [Extras], [classes, perks (jetpack, sentry, machine gun, landmines, dynamite), vehicles, squads, supply crates, the time of day and the weather], [none of the 1.0 inventions; ZeroSpades' extensions instead (damage markers, pings, flashlight, day and night...)],
   [Join], [a 1.0 client only; a vanilla client is refused with "wrong protocol"], [a 0.75 or 0.76 client only],
 )
@@ -42,13 +42,13 @@ The two profiles run side by side on one machine: they use different ports, conf
 == What it does that other servers do not
 
 - *Bots* are real players on the server: ordinary player entries with no network peer, with difficulty levels, roles and objectives (chapter #ch("05-bots")[Bots]).
-- *Maps* are kept as a bitset and sent as a stored `ngmap` file: a map already on the player's disk costs 0 bytes to join. Up to 1024 x 1024.
+- *Maps* are kept as a bitset and sent as a stored `ngmap` file: a map already on the player's disk costs 0 bytes to join. Up to 1024 x 1024. How the format works and how the stream reaches a joiner is #ch("04-modes-maps")[in Game modes and maps].
 - *Network*: each player gets its own packet, each body as a delta against what that player last saw, at a rate that falls with distance. Enemies past the fog are not sent at all.
 - *Plugins* in Lua change anything from a mechanic to a whole game mode, in a sandbox (chapters 9 to 14).
 - *Browsers* join over WebRTC on the same server, and a host can give friends a six-letter join code.
 - *Administration* is a console, in-game commands by role, and a remote console for tools.
 
-The README of the repository compares the server with SpadesX and piqueserver feature by feature, with measured numbers for the map and the network.
+The #repo("README.md")[README] of the repository compares the server with SpadesX and piqueserver feature by feature, with measured numbers for the map and the network.
 
 == Concepts used throughout the manual
 
@@ -61,6 +61,25 @@ The README of the repository compares the server with SpadesX and piqueserver fe
   ("EVT", "log line", "A structured line of the gameplay event log, `EVT <ms> <actor> <event> key=value`, on with `SP_EVENTLOG=1`."),
   ("plugin", "Lua file", "`Resources/plugins/<name>.lua`: a script the server runs in a sandbox."),
 ))
+
+== The organization and its repositories
+
+The server is one piece of #link(u-org)[github.com/ngspades]; the game is at #link(u-site)[ngspades.obex.pw] (news, the server list, the browser game).
+
+#table(
+  columns: (auto, 1fr),
+  stroke: none,
+  [#link(u-client)[The client]], [Shoot and Destroy: plays protocol 1.0 against this server and the classic 0.75 servers. Its listen server is this program started by the client.],
+  [#link(u-protocol)[The protocol docs]], [0.75/0.76 and protocol 1.0 on the wire, the extensions, the master and ping formats; such as #link(u-protocol + "protocol10")[protocol 1.0] and #link(u-protocol + "protocol075")[protocol 0.75].],
+  [#link(u-maps)[maps]], [Every map, ngmap at quality 100; missing rotation maps download from here.],
+  [#link(u-plugins)[plugins]], [Lua plugins and game modes, with #link("https://github.com/ngspades/plugins/blob/main/docs/api.md")[their API note].],
+  [#link(u-master)[master-server]], [The public list (the shipped `[master] url`).],
+  [#link(u-sadctl)[sadctl]], [Runs several server instances on one machine; drives the remote console (#ch("06-administration")[Administration]).],
+  [#link(u-ngnet)[ngnet]], [The transport library in `common/ngnet`: WebRTC, the master client, rooms by join code.],
+  [#link(u-atyha)[Atyha]], [#link(u-atyha-repo)[Rooms by join code] over public relays: how a friend joins a hosted match with no forwarded port.],
+)
+
+Inside this repository: #repo("server/Source/Server/")[`server/Source/`] is the server, #repo("common/")[`common/`] the shared code (protocol codec, ngmap, rules the client imports), #repo("docs/")[`docs/`] the design notes, #repo("manual/")[`manual/`] this manual's sources and #repo("tools/")[`tools/`] the build, install and benchmark scripts.
 
 == Where to go next
 

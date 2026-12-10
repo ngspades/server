@@ -97,6 +97,32 @@ if site.exists() and list(site.glob("*.html")):
 else:
     print("skip links: site/ not built")
 
+# 3b. links to files of this repository must name files that exist (a dead
+# blob/main link is a 404 on GitHub and in the PDFs): #repo("...") calls in
+# the Typst sources and github.com/ngspades/server/blob/main/... links in
+# the Typst sources and in the docs/*.md notes the chapters render
+repo_root = root.parent
+def _repo_path_ok(p):
+    p = p.split("#")[0].strip().rstrip("/") 
+    return not p or (repo_root / p).exists()
+bad_repo = 0
+for p, text in list(sources.items()) + [(root / "index.typ", (root / "index.typ").read_text()),
+                                        (root / "book.typ", (root / "book.typ").read_text())]:
+    for m in re.finditer(r'#repo\("([^"]+)"', text):
+        if not _repo_path_ok(m.group(1)):
+            bad_repo += 1; print(f"FAIL repo link {p.name} -> {m.group(1)} (no such file in the repository)")
+for base in (root / "chapters", root.parent / "docs"):
+    for p in base.rglob("*"):
+        if p.suffix not in (".typ", ".md"):
+            continue
+        for m in re.finditer(r"github\.com/ngspades/server/(?:blob|tree)/main/([^\s\"\)\]]+)", p.read_text()):
+            if not _repo_path_ok(m.group(1)):
+                bad_repo += 1; print(f"FAIL repo link {p} -> {m.group(1)} (no such file in the repository)")
+if bad_repo:
+    fail = 1
+else:
+    print("ok   repo links: every github.com/ngspades/server file link resolves in the tree")
+
 # 4. leftovers
 for p, text in sources.items():
     for w in ("TODO", "FIXME", "lorem", "stub"):

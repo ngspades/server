@@ -2,7 +2,7 @@
 
 == A game mode written in Lua
 
-A plugin whose returned table has `mode = true` is also a *game mode*. Start it with `--gamemode <plugin name>` (or `[server] gamemode`/a preset by name). The mode plugin is loaded when the mode starts, is asked last by every event, and its `on_init` runs as part of the mode's own initialisation. If it fails to load the server logs `Lua mode X: not loaded, the server plays CTF` and plays classic capture the flag.
+A plugin whose returned table has `mode = true` is also a *game mode* (implemented in #repo("server/Source/Server/Gamemodes/LuaMode.c"); a worked example is #link("https://github.com/ngspades/plugins/tree/main/examples")[in the plugins repository]). Start it with `--gamemode <plugin name>` (or `[server] gamemode`/a preset by name). The mode plugin is loaded when the mode starts, is asked last by every event, and its `on_init` runs as part of the mode's own initialisation. If it fails to load the server logs `Lua mode X: not loaded, the server plays CTF` and plays classic capture the flag.
 
 ```lua
 -- Resources/plugins/vip.lua: start with  ngspades-server --gamemode vip
