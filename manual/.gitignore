@@ -1,4 +1,4 @@
 site/
 tests/api-test.log
 tests/test-config.toml
-gen/md/
+__pycache__/

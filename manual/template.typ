@@ -57,13 +57,44 @@ th { background:var(--nav); }
 
 #let is-html() = target() == "html"
 
-// a link to another chapter: a page link in the HTML, plain text in a PDF
+// ---- links to this repository and to the organization -----------------------
+// One place for every address outside this manual, so a link never rots in a
+// chapter: file links are blob/main in ngspades/server, the rest are the
+// org's other sites and repositories. Every link is clickable in the HTML
+// and in the PDFs alike.
+
+#let u-org = "https://github.com/ngspades"
+#let u-site = "https://ngspades.obex.pw/"
+#let u-manual = "https://ngspades.github.io/server/"
+#let u-protocol = "https://ngspades.github.io/protocol/"
+#let u-atyha = "https://ngspades.github.io/atyha/"
+#let u-client = "https://github.com/ngspades/shoot-and-destroy-c-client"
+#let u-maps = "https://github.com/ngspades/maps"
+#let u-plugins = "https://github.com/ngspades/plugins"
+#let u-ngnet = "https://github.com/ngspades/ngnet"
+#let u-sadctl = "https://github.com/ngspades/sadctl"
+#let u-master = "https://github.com/ngspades/master-server"
+#let u-atyha-repo = "https://github.com/ngspades/atyha"
+#let u-protocol-repo = "https://github.com/ngspades/protocol"
+
+// a file of this repository, by its path from the root: #repo("docs/bots.md")
+// shows the path as a link; #repo("docs/bots.md")[the bots note] renames it.
+#let repo(path, ..rest) = {
+  let body = if rest.pos().len() > 0 { rest.pos().first() } else { none }
+  link(
+    "https://github.com/ngspades/server/blob/main/" + path,
+    if body == none { raw(path) } else { body },
+  )
+}
+
+// a link to another chapter: relative in the HTML, the published page's
+// address in a PDF (still clickable, and still the current text)
 #let ch(slug, body, anchor: none) = context {
+  let suffix = if anchor != none { "#" + anchor } else { "" }
   if target() == "html" {
-    let href = slug + ".html" + if anchor != none { "#" + anchor } else { "" }
-    link(href, body)
+    link(slug + ".html" + suffix, body)
   } else {
-    body
+    link(u-manual + slug + ".html" + suffix, body)
   }
 }
 
@@ -190,6 +221,18 @@ th { background:var(--nav); }
       #html.elem("div", attrs: (class: "part"))[Downloads]
       #html.elem("a", attrs: (href: "ngspades-server-manual.pdf"))[Full manual (PDF)]
       #if slug != "index" { html.elem("a", attrs: (href: "pdf/" + slug + ".pdf"))[This chapter (PDF)] }
+      #html.elem("div", attrs: (class: "part"))[ngspades elsewhere]
+      #html.elem("a", attrs: (href: u-site))[Nexgen Spades, the game]
+      #html.elem("a", attrs: (href: u-protocol))[Protocol docs (0.75 and 1.0)]
+      #html.elem("a", attrs: (href: u-manual))[This manual, online]
+      #html.elem("a", attrs: (href: u-client))[The client (source)]
+      #html.elem("a", attrs: (href: u-maps))[The maps repository]
+      #html.elem("a", attrs: (href: u-plugins))[Plugins (Lua)]
+      #html.elem("a", attrs: (href: u-master))[The master server]
+      #html.elem("a", attrs: (href: u-sadctl))[sadctl, server manager]
+      #html.elem("a", attrs: (href: u-ngnet))[ngnet, transport library]
+      #html.elem("a", attrs: (href: u-atyha))[Atyha, rooms by join code]
+      #html.elem("a", attrs: (href: u-org))[github.com/ngspades]
     ]
     #html.elem("main")[
       #html.elem("h1")[#title]

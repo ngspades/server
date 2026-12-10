@@ -51,7 +51,7 @@ Two registered commands are for diagnosis: `/colinfo` dumps a map column, `/prof
 
 == The remote console
 
-A TCP connection that runs the console's commands, for a tool that manages the server: #link("https://github.com/ngspades/sadctl")[sadctl] (which also offers an MCP endpoint for AI agents), a monitor, a script. Nothing else is in the server: no HTTP, no JSON-RPC, no tokens.
+A TCP connection that runs the console's commands, for a tool that manages the server: #link(u-sadctl)[sadctl] (which also offers an MCP endpoint for AI agents), a monitor, a script. Nothing else is in the server: no HTTP, no JSON-RPC, no tokens. The full note is #ch("17-rcon")[The remote console (RCON)] (#repo("docs/rcon.md")).
 
 ```toml
 [rcon]
@@ -88,7 +88,7 @@ Every command, host command and remote console line is appended to `logs/admin.l
 
 == Host commands (the bots menu)
 
-A player hosting from ngspades-client changes bots, their difficulty and autofill from the pause menu. On protocol 1.0 this travels as `host <command> <arg1> <arg2>` GenericCommands, and the server pushes `host-status` and `host-bots` back. The contract (ids, layout, semantics) is in #link("https://github.com/ngspades/server/blob/main/docs/host-commands.md")[docs/host-commands.md]; an owner does not need it, the console commands above do the same.
+A player hosting from ngspades-client (#link(u-client)[the client]) changes bots, their difficulty and autofill from the pause menu. On protocol 1.0 this travels as `host <command> <arg1> <arg2>` GenericCommands, and the server pushes `host-status` and `host-bots` back. The contract (ids, layout, semantics) is in #ch("16-host-commands")[Host commands] (#repo("docs/host-commands.md")); an owner does not need it, the console commands above do the same.
 
 == Conduct, anti-cheat and flood limits
 

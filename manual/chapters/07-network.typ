@@ -17,7 +17,7 @@ key_file = "master.key"
 connect_tokens = true
 ```
 
-With `[master] enabled`, the server announces itself to our master server every 30 seconds over IPv4 and IPv6 and on every change (name, map, mode, players). The announce is signed with an Ed25519 key, `master.key` in the data folder, made at the first start: it is the server's identity on the list, so back it up and keep it secret. The master probes the server's UDP port to check it is reachable. `leave` is sent on shutdown.
+With `[master] enabled`, the server announces itself to our master server (#link(u-master)[github.com/ngspades/master-server], the list only — it relays no signalling) every 30 seconds over IPv4 and IPv6 and on every change (name, map, mode, players). The announce is signed with an Ed25519 key, `master.key` in the data folder, made at the first start: it is the server's identity on the list, so back it up and keep it secret. The master probes the server's UDP port to check it is reachable. `leave` is sent on shutdown. The announce wire format is #link(u-protocol + "protocolmaster")[the master server page in the protocol documentation].
 
 - `url` empty: the server is not listed and no browser can find it.
 - `SP_MASTER=0` keeps a run off the list; use it for every test server (tests, benchmarks and the install script's test start do).
@@ -31,7 +31,7 @@ A player joining from the internet over UDP needs a token from the master, which
 
 == Join codes: playing with a friend
 
-A match started from ngspades-client's menu with "Friends join by code" gets a fresh six-character code (`XXX - XXX`). The server announces it to the master (the row stays off the public list unless the host also ticks "List on the server list"), and a friend types the code in the server list's address box. No port forwarding is needed: the join goes over WebRTC through the master's signalling. A dedicated server can set one with `--join-code` or `SP_JOIN_CODE`, but join codes are meant for listen servers.
+A match started from ngspades-client's menu with "Friends join by code" gets a fresh room code. The server opens that room on #link(u-atyha)[Atyha] (#link(u-atyha-repo)[source]; the transport is #link(u-ngnet)[ngnet]'s): the two sides find each other through free public Nostr relays, then talk directly over WebRTC — no port forwarding, and no server of ours in between (the master is never told the code). A friend types the code in the server list's address box, optionally with the room's password (the host's client sets it; the server reads `SP_JOIN_PASSWORD`, never a command-line argument). The row stays off the public list unless the host also ticks "List on the server list". A dedicated server can set a code with `--join-code` or `SP_JOIN_CODE`, but join codes are meant for listen servers, and they are protocol 1.0's: a 0.75 profile server with one warns that its friends would need a forwarded port. The log says `Room <code> open` once a relay has confirmed the room.
 
 == Browsers: WebRTC
 
@@ -48,7 +48,7 @@ stun = "stun:stun.l.google.com:19302"
 - Open the WebRTC UDP port in the firewall as for the game's.
 - `stun` tells the server its public address behind a NAT; `""` for none (a server with a public address does not need one). `turn`, `turns`, `turn_username` and `turn_credential` give players behind strict NATs a relay (also `SP_WEBRTC_TURN*`).
 - The DTLS certificate is `webrtc.pem` in the data folder, made at the first start.
-- The offers come through the master: the browser posts to the master, the server polls for it, answers within 10 seconds.
+- A browser joining a *listed* server needs no signalling at all: it builds the server's WebRTC answer from the list row itself (address, `webrtc_port`, DTLS fingerprint) and connects *direct* ("WebRTC direct"; #link(u-master)[master-server] is a list only). A friend joining by room code instead meets the server through its #link(u-atyha)[Atyha] room. Either way the server still runs its own checks on the offer (full? banned?), in #repo("server/Source/Server/Net/Online.c").
 - A leftover server on the WebRTC port makes every offer fail with `Failed to gather local ICE candidates`: check `lsof -iUDP:32888`.
 
 == What the server limits by itself
@@ -84,4 +84,4 @@ The server needs very little: 128 players measured at 50-80 MB of memory and abo
 - *Fog*: `[server] fog_distance` (32 to 256, 192 shipped) is how far players are seen; enemies are sent only within it plus 8 blocks, so a wallhack cannot exist. 192 against 128 costs about 12.6 against 8.0 KB/s to a client on a large map with 127 bots.
 - *Lag compensation* (`[net] lag_compensation`): a hit is judged against the body the shooter could see, rewound by its round trip within `lag_compensation_max_ms` plus `lag_compensation_extra_ms`; death, respawn and teleports are never rewound.
 - *ENet*: the server uses enet6 with the packet throttle's deceleration set to 0 and a 15 s minimum, 40 s maximum timeout, so a phone that stalls briefly is not dropped. Encryption is never turned on (it would change the wire and 0.75 clients would not connect).
-- *Map transfer*: the stored `ngmap` goes out as it is, paced by what the connection already holds (up to 64 fragments a tick below 64 KiB in flight). A client that has the exact stream answers `map-cached 1` and receives 0 bytes.
+- *Map transfer*: the stored `ngmap` goes out as it is, paced by what the connection already holds (up to 64 fragments a tick below 64 KiB in flight). A client that has the exact stream answers `map-cached 1` and receives 0 bytes. The format and the whole sequence are in #ch("04-modes-maps")[Game modes and maps].

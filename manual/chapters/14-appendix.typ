@@ -2,17 +2,17 @@
 
 == Coverage of this reference
 
-`manual/tools/extract_api.py` scans the server's Lua bindings (`Plugins.c`, `Gamemodes/LuaMode.c` and the class table) and writes `api-surface.txt`: every function, method, field, event, table key, config key, environment variable and log action the sandbox exposes. `make check` fails when a name of that list is not in this reference. The counts:
+#repo("manual/tools/extract_api.py") scans the server's Lua bindings (#repo("server/Source/Server/Plugins.c"), #repo("server/Source/Server/Gamemodes/LuaMode.c") and the class table) and writes `api-surface.txt`: every function, method, field, event, table key, config key, environment variable and log action the sandbox exposes. `make check` fails when a name of that list is not in this reference. The counts:
 
 #include "/gen/coverage.typ"
 
-*How the entries were verified.* `manual/tests/apitest.lua`, `modetest.lua` and `pendtest.lua` are plugins that call the API on a real server (a Busan_Port next gen CTF match with six bots, a Lua mode on `rules = "ctf"`, and a run with the opt-in calls allowed), log `VERIFY <name> ok|fail <result>`, and `manual/tools/run_api_test.py` turns the lines into the list that marks entries "verified by running". The same run checked, among others: the `game.http` POST round trip against a local server (status 200, the echoed body in `on_done`), `game.command` through `game.run_command`, the queued `game.set_mode` (the plugin was loaded again by the new mode), `game.json_*` round trips, the failure texts of the denied opt-in calls, and the player table's field list. Run it with `make api-test` (it needs a built server).
+*How the entries were verified.* #repo("manual/tests/apitest.lua"), #repo("manual/tests/modetest.lua") and #repo("manual/tests/pendtest.lua") are plugins that call the API on a real server (a Busan_Port next gen CTF match with six bots, a Lua mode on `rules = "ctf"`, and a run with the opt-in calls allowed), log `VERIFY <name> ok|fail <result>`, and #repo("manual/tools/run_api_test.py") turns the lines into the list that marks entries "verified by running". The same run checked, among others: the `game.http` POST round trip against a local server (status 200, the echoed body in `on_done`), `game.command` through `game.run_command`, the queued `game.set_mode` (the plugin was loaded again by the new mode), `game.json_*` round trips, the failure texts of the denied opt-in calls, and the player table's field list. Run it with `make api-test` (it needs a built server).
 
 *What was not exercised by running* (read from the C code only): events that need real players (`on_chat`, `on_login`, `on_team`, `on_weapon`...: the test has bots only, so only the events bots cause were seen), `p:kick` and `game.ban` on a human (they raise errors for bots; the error text was verified), `game.next_map` and `game.win` (they reload the map), the 0.75 profile's refusals of 1.0-only calls, the WebRTC, and everything about the 0.75 profile.
 
 == Differences between this reference and `docs/api.md` of the plugins repository
 
-Where the C code and the shorter contract in #link("https://github.com/ngspades/plugins")[ngspades/plugins] `docs/api.md` differ, this manual follows the code. The differences found:
+Where the C code and the shorter contract in #link(u-plugins)[ngspades/plugins] (#link("https://github.com/ngspades/plugins/blob/main/docs/api.md")[`docs/api.md`]) differ, this manual follows the code. The differences found:
 
 #table(
   columns: (auto, 1fr),
@@ -34,20 +34,6 @@ Where the C code and the shorter contract in #link("https://github.com/ngspades/
   [`set_time_limit`, `objective`, spots], [Return values and errors (`game mode only`) are only in the code.],
 )
 
-== Differences between the existing documents and the code
-
-#table(
-  columns: (auto, 1fr),
-  stroke: 0.4pt + rgb("#cfc8bd"),
-  [*Topic*], [*Finding*],
-  [`server_tools.lua`], [`config.toml` loads it, and `tools/package_server.sh`, `tools/install_server.sh` and `server/Dockerfile` copy `server/Resources/plugins/server_tools.lua`, but the file is not in the repository. A source build logs a missing plugin; the Dockerfile's `cp` and the packaging script would fail.],
-  [`[server] master`], [The shipped comment says "Enable this if you want your server to show up on the server list". In a 1.0 server the key only logs `Not announcing on the 0.75 master list`; the listing is `[master] enabled`.],
-  [Remote console], [`docs/rcon.md` says it runs "any console command"; a command a plugin added with `game.command` answers `no such command`.],
-  [Role names], [`/login` takes `mod`; the config key is `moderator`.],
-  [Releases], [`docs/hosting.md` says the repository is private; it is public, and no `ngspades-server-v*` release exists yet, so the install script's download step has nothing to fetch.],
-  [`SP_EXIT_AFTER`], [Only honoured with `SP_FAST=1`; in real time the server ignores it.],
-)
-
 == Building this manual
 
 ```sh
@@ -60,4 +46,4 @@ make publish     # push site/ to the gh-pages branch
 make clean
 ```
 
-It needs Typst 0.15 (HTML export is experimental), Python 3 and Lua 5.4's `luac`. The HTML pages share one stylesheet that `template.typ` emits and `tools/build_site.py` moves into `site/style.css`.
+It needs Typst 0.15 (HTML export is experimental), Python 3 and Lua 5.4's `luac`. The HTML pages share one stylesheet that #repo("manual/template.typ") emits and #repo("manual/tools/build_site.py") moves into `site/style.css`. Chapters 15 to 20 are written here like the rest of the manual; the design notes in #repo("docs/")[`docs/`] are the deeper record behind them (measurements, contracts, decisions) and are linked from the chapters that draw on them. The published site is #link(u-manual)[ngspades.github.io/server].

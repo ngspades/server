@@ -8,7 +8,7 @@ Bots are players that live on the server. They join, spawn, shoot, dig and build
   Bots only play while at least one human is in the match (waiting to respawn, respawning or ready). With nobody in, they exist and stand still, and the log says `Bots paused`. `SP_BOTS_PLAY=1` lets them play alone, for tests and benchmarks.
 ]
 
-This chapter is what an owner needs. How the bots decide in detail (senses, fighting, routes, roles) is in #link("https://github.com/ngspades/server/blob/main/docs/bots.md")[docs/bots.md]; how a plugin or a Lua game mode steers them is in #ch("13-api-modes-bots")[Game modes and bots in Lua].
+This chapter is what an owner needs. How the bots decide in detail (senses, fighting, routes, roles) is in #ch("19-bots-design")[Bots: design and behaviour] (#repo("docs/bots.md") in this repository, beside the bot sources in #repo("common/")[`common/`]'s server tree, `server/Source/Server/Bot*.c`); how a plugin or a Lua game mode steers them is in #ch("13-api-modes-bots")[Game modes and bots in Lua].
 
 == Adding bots
 
@@ -21,7 +21,7 @@ This chapter is what an owner needs. How the bots decide in detail (senses, figh
   ("/botfill <n>", "command", "Tops both teams up to n players each."),
   ("/bots", "command", "Shows bot, human and autofill counts."),
   ("/kickbot <id>, /kickbots", "command", "Removes one bot by id, or all of them."),
-  ("host menu", "client", "A player hosting a game from ngspades-client changes team counts, difficulty and autofill from the pause menu (\"Bots\"). The contract is in `docs/host-commands.md`."),
+  ("host menu", "client", [A player hosting a game from ngspades-client (#link(u-client)[the client]) changes team counts, difficulty and autofill from the pause menu ("Bots"). The contract is in #repo("docs/host-commands.md") and #ch("16-host-commands")[Host commands].]),
 ))
 
 Autofill (and "keep the match full") trims bots when humans arrive; it frees them only at a human's spawn, never inside the loops that walk the player list.

@@ -12,7 +12,7 @@
 )
 
 #note(kind: "warning")[
-  The repository publishes releases on tags named `ngspades-server-v*`. At the time of writing no release has been published yet, so until one is, use the Docker image or build from source (`tools/install_server.sh --from-source` does the build for you).
+  The repository publishes releases on tags named `ngspades-server-v*` (#link("https://github.com/ngspades/server/releases")[the releases page]). At the time of writing no release has been published yet, so until one is, use the Docker image or build from source (#repo("tools/install_server.sh")[`tools/install_server.sh --from-source`] does the build for you).
 ]
 
 == A release archive
@@ -34,7 +34,7 @@ ngspades-server/
 Start it with the script. On macOS the first start needs "Open Anyway" in System Settings > Privacy & Security, because the server is not signed by a known developer (the `.command` script clears the quarantine flag once it is allowed to run). On Windows, SmartScreen asks once ("More info", "Run anyway") and the firewall asks to allow the server: allow it on private and public networks if players come from the internet.
 
 #note[
-  `Resources/config.toml` enables a plugin called `server_tools` (`load = ["server_tools"]`), which the packaging scripts copy next to it. The file is not in the source repository (see the appendix): a server built from a checkout logs `Plugin server_tools: no Resources/plugins/server_tools.lua` and goes on without it.
+  `Resources/config.toml` enables a plugin called `server_tools` (`load = ["server_tools"]`); it ships in the repository at #repo("server/Resources/plugins/server_tools.lua") and the packaging scripts copy it next to the config.
 ]
 
 == The install script
@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/ngspades/server/main/tools/install_
 bash install_server.sh
 ```
 
-The steps: check the machine (curl, tar, gzip), get the server (the newest `ngspades-server-v*` release, or `--binary <path>`, or `--from-source`), maps (they download themselves at the first start), your settings (name, mode, bots, port, passwords, public listing), a test start (not listed on the public list: `SP_MASTER=0`), a service (systemd) and a summary. A state file, `<dir>/.install-state`, resumes a run that stopped; `--reset` redoes it.
+The steps: check the machine (curl, tar, gzip), get the server (the newest `ngspades-server-v*` release, or `--binary <path>`, or `--from-source`), maps (they download themselves at the first start), your settings (name, mode, bots, port, passwords, public listing), a test start (not listed on the public list: `SP_MASTER=0`), a service (systemd) and a summary. A state file, `<dir>/.install-state`, resumes a run that stopped; `--reset` redoes it. The script itself is #repo("tools/install_server.sh"); the hosting note (#ch("15-hosting")[Hosting a server]) walks the same steps.
 
 Non-interactive:
 
@@ -73,7 +73,7 @@ The admin password is written only into `config.toml` (mode 600), never into the
 
 == Docker
 
-From the repository's `server/` folder:
+From the repository's `server/` folder (#repo("server/docker-compose.yml")[`docker-compose.yml`], image built by #repo("server/Dockerfile")):
 
 ```sh
 docker compose up -d                       # the 1.0 server
@@ -100,7 +100,7 @@ make server          # server/build/ngspades-server
 make test            # the protocol's tests, the 0.75 extensions' tests, both configs
 ```
 
-Libraries (the first configure also downloads and builds libdatachannel for WebRTC, through the ngnet submodule, a couple of minutes):
+Libraries (the first configure also downloads and builds libdatachannel for WebRTC, through the #link(u-ngnet)[ngnet] submodule in `common/ngnet`, a couple of minutes):
 
 #wide-table(
   (auto, 1fr, 1fr),
@@ -113,7 +113,7 @@ Libraries (the first configure also downloads and builds libdatachannel for WebR
   Without Lua the server builds and runs, but every plugin call is a no-op and no Lua game mode exists (`ENABLE_LUA` is off). If the plugins in this manual do nothing, check that the build found Lua 5.4.
 ]
 
-Other make targets (`make help` lists them):
+Other make targets (`make help` lists them; the list is in the #repo("Makefile")):
 
 #fields((
   ("make server", "build", "Release build in `server/build/`."),
@@ -182,14 +182,14 @@ The provider's own firewall panel (OVH, Hetzner Cloud firewall) must allow the s
 == Folders the server uses
 
 #fields((
-  ("Resources/config.toml", "file", "The 1.0 profile's config. `config-075.toml` is the 0.75 profile's."),
+  ("Resources/config.toml", "file", "The 1.0 profile's config, shipped commented key by key. `config-075.toml` is the 0.75 profile's. Both are in the repository under `server/Resources/`."),
   ("Resources/maps/<Name>/", "folder", "One folder per map: `<Name>.vxl` (or `.ngmap`), `<Name>.toml`, optionally the pyspades `<Name>.txt`. Downloads land here, or in the data folder's `maps/` when this one cannot be written."),
   ("Resources/plugins/", "folder", "The plugins' `.lua` files. `data/<name>.json` holds a plugin's `game.store` (in the data folder's `plugins-data/` when `--data` is given)."),
   ("Bans.json", "file", "The ban list, in the data folder."),
   ("master.key", "file", "The server's identity on the public list (an Ed25519 key). Back it up, keep it secret."),
   ("webrtc.pem", "file", "The DTLS certificate, made at the first start."),
   ("logs/", "folder", "`admin.log` (the admin audit), `crash.log`, and the event log when on."),
-  ("ngmap/", "folder", "Cache of maps encoded from a VXL, keyed by the VXL's checksum."),
+  ("ngmap/", "folder", "Cache of maps encoded from a VXL, keyed by the VXL's checksum: the stored stream a 1.0 join sends as it is (chapter 4)."),
   ("maps/aliases.json", "file", "The maps repository's alias list, fetched again when older than a day."),
 ))
 

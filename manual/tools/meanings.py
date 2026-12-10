@@ -254,7 +254,7 @@ MEANINGS = {
     "env.SP_RAND_SEED": "Fixes the random seed (tests, benchmarks).",
     "env.SP_FAST": "`1`: the game's clock is the tick count and the loop never sleeps (benchmarks).",
     "env.SP_TIME_SCALE": "Runs the game's clock n times faster (tests only).",
-    "env.SP_EXIT_AFTER": "Exits after this many game seconds (benchmarks).",
+    "env.SP_EXIT_AFTER": "In a fast run (`SP_FAST=1`) only: exits after this many seconds, however long the run takes in real time (benchmarks). Ignored in real time.",
     "env.SP_EXIT_AT_MATCH_END": "Exits when a match ends (tests).",
     "env.SP_PLAY_SECONDS": "Stops the bots after n seconds of play (tests).",
     "env.SP_NGMAP_FAIL": "`1` makes the ngmap encoding fail, to test the VXL transfer.",

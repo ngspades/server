@@ -1,7 +1,10 @@
 # Host commands: `PACKET_HOSTCMD`
 
-Contract shared by the client menu and the server. Anyone working on this
-must follow the ids, layout and semantics below exactly.
+Contract shared by the [client](https://github.com/ngspades/shoot-and-destroy-c-client)
+menu and the server ([`server/Source/Server/Proto10/Bridge.c`](https://github.com/ngspades/server/blob/main/server/Source/Server/Proto10/Bridge.c)
+on this side). Anyone working on this must follow the ids, layout and
+semantics below exactly. The manual's [Administration](https://ngspades.github.io/server/06-administration.html)
+chapter is the owner's view of the same commands.
 
 > Status: the ids and layouts below are the 0.75 packets, which only the
 > client still speaks (to vanilla-compatible servers). Our server speaks

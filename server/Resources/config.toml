@@ -23,7 +23,9 @@ gamemode = 6
 # Max flag captures
 capture_limit = 10
 
-# Enable this if you want your server to show up on the server list
+# Announce on the classic 0.75 master list. On a protocol 1.0 server this
+# key only logs "Not announcing on the 0.75 master list": listing a 1.0
+# server is [master] enabled below. A 0.75 profile server uses [master075].
 master = false
 
 # Let gamepad players use aim assist (the crosshair slows down over an enemy

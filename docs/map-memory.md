@@ -5,6 +5,33 @@ measured: (1024 x 1024 maps, where the server's map took
 294 MiB of a 1024 match) and (protocol 1.0 sends only ngmap).
 Measured on an Apple M4 (2026-11-03) with `tools/mapbench/`.
 
+## How the map is kept and sent (the short version)
+
+The format and the transfer come first; the measurements below are the
+evidence for the choices, not the explanation.
+
+- **Kept:** the live map is [libvxl](https://github.com/ngspades/server/tree/main/common/vxl) (in `common/`):
+  solid cells as a bitset, colours only for cells that touch the air.
+  Behind `server/Source/Server/MapStore.h`, so the game code above it does
+  not change.
+- **Sent (protocol 1.0):** the map's stored ngmap stream, as it is. A map
+  loaded from its `.ngmap` (the [maps repository](https://github.com/ngspades/maps)
+  keeps maps ngmap-only at quality 100) is decoded straight into libvxl
+  with no VXL in between (`common/ngmap/ngmap_libvxl.h`) and the same bytes
+  go to every joiner; a VXL-only map is encoded once, at load, on a
+  background thread (`common/ngmap/ngmap.cpp`, `ngmap_encode`), and the
+  result is kept in the data folder's `ngmap/` cache for the next load.
+  The header carries the stream's CRC32 and length; a client that holds
+  that exact stream answers `map-cached 1` and receives 0 bytes, and
+  edits made since the snapshot follow as one `TerrainUpdate` replay.
+  What ngmap contains (exact geometry, surface-only colours, a JPEG tile
+  atlas) and every packet of the transfer are written up in
+  [the manual's maps chapter](https://ngspades.github.io/server/04-modes-maps.html)
+  and in [section 7 of `protocol-1.0.md`](protocol-1.0.md).
+- **Sent (0.75):** the classic `MapStart`/`MapChunk` zlib VXL, written a
+  slice of columns at a time from the live map and kept while the map is
+  unchanged (`server/Source/Server/Legacy/Join075.c`).
+
 ## The three ways to keep a map
 
 **libmapvxl** (SpadesX's, `server/Extern/libmapvxl`, what the server uses

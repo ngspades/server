@@ -12,7 +12,7 @@ The order of precedence, from the weakest:
 + An environment variable (`SP_*`), where the table below shows one.
 + The command line (`--port`, `--gamemode`, `--map`, `--bots`...).
 
-Every key the server reads is registered in `ConfigKeys.c` together with the profile that reads it. An unknown key, or a section of the other profile, is a warning at every start and in `--check-config`; the tables below are generated from that registry, so none is missing. In the tables, *Profile* says who reads the key (`both`, `1.0`, `0.75`) and *Env* names the environment variable that overrides it.
+Every key the server reads is registered in #repo("server/Source/Server/ConfigKeys.c") together with the profile that reads it. An unknown key, or a section of the other profile, is a warning at every start and in `--check-config`; the tables below are generated from that registry, so none is missing. In the tables, *Profile* says who reads the key (`both`, `1.0`, `0.75`) and *Env* names the environment variable that overrides it.
 
 #note(kind: "tip")[
   Run `ngspades-server --check-config` after every edit. It parses the file, lists unknown keys and tells you which maps will be downloaded.
@@ -43,7 +43,7 @@ Every key the server reads is registered in `ConfigKeys.c` together with the pro
 
 == A walk through config.toml
 
-The shipped `config.toml` is commented key by key. In short:
+The shipped #repo("server/Resources/config.toml")[`config.toml`] is commented key by key, as is its 0.75 twin #repo("server/Resources/config-075.toml"). In short:
 
 + `[server]`: the name, the port, the mode, the maps. Change `name`, `maps`, `max_players` if you add it.
 + `[teams]`: names and colours.
@@ -96,4 +96,4 @@ Every `SP_*` variable the server reads. The ones tied to a config key are also s
 
 `config-075.toml` is a copy of `config.toml` with these differences: its own port (32897) and WebRTC port (32898), the classic CTF rotation (`2Fort_CTF`, `Raindance`, `Busan_Port`), tolerant rules in `[profile.075]` (grief kicks at 20/40 points, AFK kick at 300 s, no spawn protection, a packet outside the standard is logged, not a kick), the public 0.75 master (`[master075]`), the ZeroSpades extensions (`[ext075]`), and none of the 1.0 inventions (no `[jetpack]`, `[perks]`, `[classes]`, `[sentry]`, `[squads]`, `[zombie]`; a section of that kind in this file is warned about as a key the profile does not read). Its presets are `ctf` and `babel`. Its rcon port is 32900.
 
-Details of what the profile speaks and leaves out are in `docs/plan-075-server.md`.
+Details of what the profile speaks and leaves out are in #ch("20-plan-075-server")[The 0.75 profile: plan and notes] (#repo("docs/plan-075-server.md")[`docs/plan-075-server.md`] in this repository); the 0.75 wire itself is #link(u-protocol + "protocol075")[protocol 0.75 in the protocol documentation].
