@@ -1,6 +1,6 @@
 # ngmap codec as a static library for the client and server builds
-# (docs/protocol-1.0.md 7.5), with the zstd in common/zstd. Both are C projects, so this enables CXX and
-# defines the target `ngmap`; include() it BEFORE the project's own
+# (docs/protocol-1.0.md 7.5), with the zstd in common/zstd. Both are C
+# projects, so this enables CXX and defines the target `ngmap`; include() it BEFORE the project's own
 # add_compile_options, so the C-only flags (-std=gnu11 on the server) never
 # reach the C++ sources. The test executable (CMakeLists.txt next to this
 # file) keeps compiling the same sources with -Werror and the sanitizers.

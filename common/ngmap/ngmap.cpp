@@ -16,9 +16,13 @@
 
 #include "ngmap.h"
 #include "vxl.h"
+#ifndef NGMAP_NO_ENCODER
 #include "jpge.h"
+#endif
 
+#ifndef NGMAP_NO_ZLIB
 #include <zlib.h>
+#endif
 #include <zstd/zstd.h>
 #include <zstd/zstd_errors.h>
 
@@ -77,11 +81,13 @@ inline uint32_t PackRgb(const Rgb& c) {
     return static_cast<uint32_t>(c.r) | (static_cast<uint32_t>(c.g) << 8) | (static_cast<uint32_t>(c.b) << 16);
 }
 
+#ifndef NGMAP_NO_ENCODER
 inline Rgb UnpackRgb(uint32_t v) {
     return MakeRgb(static_cast<int>(v & 0xffu), static_cast<int>((v >> 8) & 0xffu), static_cast<int>((v >> 16) & 0xffu));
 }
 
 inline int Sqr(int v) { return v * v; }
+#endif
 
 // 8x8x8 cell flags: needs[cx][cy], bit j = layer z0 + j of that column.
 typedef uint8_t Needs[8][8];
@@ -241,6 +247,7 @@ public:
             in_.src = data;
             in_.size = size;
             in_.pos = 0;
+#ifndef NGMAP_NO_ZLIB
         } else if (version == NGMAP_VERSION_ZLIB) {
             std::memset(&zs_, 0, sizeof(zs_));
             if (inflateInit(&zs_) != Z_OK)
@@ -248,13 +255,16 @@ public:
             zlib_ = true;
             zs_.next_in = const_cast<Bytef*>(data);
             zs_.avail_in = static_cast<uInt>(size);
+#endif
         } else {
             throw Error(NGMAP_ERR_CORRUPT, "not an ngmap stream");
         }
     }
     ~Inflater() {
+#ifndef NGMAP_NO_ZLIB
         if (zlib_)
             inflateEnd(&zs_);
+#endif
         ZSTD_freeDCtx(zstd_);
     }
 
@@ -337,6 +347,9 @@ private:
         return out.pos;
     }
 
+#ifdef NGMAP_NO_ZLIB
+    size_t FillZlib() { throw Error(NGMAP_ERR_INTERNAL, "no zlib"); }
+#else
     size_t FillZlib() {
         zs_.next_out = &buf_[0];
         zs_.avail_out = static_cast<uInt>(kBufSize);
@@ -354,6 +367,7 @@ private:
     }
 
     z_stream zs_;
+#endif
     ZSTD_DCtx* zstd_;
     ZSTD_inBuffer in_;
     std::vector<uint8_t> buf_;
@@ -676,6 +690,7 @@ struct Decoder {
     }
 };
 
+#ifndef NGMAP_NO_ENCODER
 // ---------------------------------------------------------------------------
 // Encoder
 
@@ -786,6 +801,7 @@ private:
 
 // The payload as a stream of the given version.
 void Pack(const std::vector<uint8_t>& payload, int version, std::vector<uint8_t>& stream) {
+#ifndef NGMAP_NO_ZLIB
     if (version == NGMAP_VERSION_ZLIB) {
         uLongf cap = compressBound(static_cast<uLong>(payload.size()));
         stream.resize(static_cast<size_t>(cap));
@@ -794,6 +810,9 @@ void Pack(const std::vector<uint8_t>& payload, int version, std::vector<uint8_t>
         stream.resize(static_cast<size_t>(cap));
         return;
     }
+#endif
+    if (version != NGMAP_VERSION_ZSTD)
+        throw Error(NGMAP_ERR_ARGS, "no zlib");
     struct Context {
         ZSTD_CCtx* c;
         Context() : c(ZSTD_createCCtx()) {}
@@ -1157,6 +1176,8 @@ struct Encoder {
     }
 };
 
+#endif // NGMAP_NO_ENCODER
+
 // ---------------------------------------------------------------------------
 // C boundary helpers
 
@@ -1181,6 +1202,7 @@ void DecodeStream(const uint8_t* data, size_t size, Map& m) {
 
 extern "C" {
 
+#ifndef NGMAP_NO_ENCODER
 int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int depth, int quality, uint8_t** out,
                  size_t* out_size) {
     if (!vxl || !out || !out_size || quality < 1 || quality > 100)
@@ -1204,6 +1226,8 @@ int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int
         return NGMAP_ERR_INTERNAL;
     }
 }
+
+#endif
 
 int ngmap_decode(const uint8_t* data, size_t size, uint8_t** vxl_out, size_t* vxl_size, int* width, int* height,
                  int* depth) {
@@ -1266,6 +1290,7 @@ int ngmap_decode_columns(const uint8_t* data, size_t size, ngmap_size_fn on_size
 
 int ngmap_version(const uint8_t* data, size_t size) { return data ? ngmap::VersionOf(data, size) : 0; }
 
+#ifndef NGMAP_NO_ENCODER
 int ngmap_repack(const uint8_t* data, size_t size, int version, uint8_t** out, size_t* out_size) {
     if (!data || !out || !out_size || (version != NGMAP_VERSION_ZLIB && version != NGMAP_VERSION_ZSTD))
         return NGMAP_ERR_ARGS;
@@ -1297,6 +1322,8 @@ int ngmap_repack(const uint8_t* data, size_t size, int version, uint8_t** out, s
         return NGMAP_ERR_INTERNAL;
     }
 }
+
+#endif
 
 const char* ngmap_strerror(int err) {
     switch (err) {

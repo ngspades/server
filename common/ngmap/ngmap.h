@@ -31,6 +31,13 @@ extern "C" {
 #define NGMAP_VERSION_ZLIB 1
 #define NGMAP_VERSION_ZSTD 2
 
+/*
+ * For a program that embeds these files (ngmap.cpp, vxl.cpp, zstd/zstd.c):
+ * NGMAP_NO_ENCODER leaves ngmap_encode and ngmap_repack out, and with them
+ * jpge.cpp and zstd's compressor (zstddeclib.c is enough); NGMAP_NO_ZLIB
+ * leaves version 1 out, and with it zlib.
+ */
+
 enum {
     NGMAP_OK = 0,
     NGMAP_ERR_ARGS = 1,      /* bad argument (null pointer, quality, size) */

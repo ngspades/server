@@ -1,3 +1,4 @@
+#include "zstd_prefix.h"
 /**
  * \file zstd.c
  * Single-file Zstandard library.
@@ -15537,6 +15538,7 @@ ZSTD_WEAK_ATTR void ZSTD_trace_decompress_end(
 
 /* ---- static assert (debug) --- */
 #define ZSTD_STATIC_ASSERT(c) DEBUG_STATIC_ASSERT(c)
+#undef ZSTD_isError   /* zstd_prefix.h */
 #define ZSTD_isError ERR_isError   /* for inlining */
 #define FSE_isError  ERR_isError
 #define HUF_isError  ERR_isError
@@ -15833,6 +15835,7 @@ const char* ZSTD_versionString(void) { return ZSTD_VERSION_STRING; }
 *  ZSTD Error Management
 ******************************************/
 #undef ZSTD_isError   /* defined within zstd_internal.h */
+#define ZSTD_isError ngmap_ZSTD_isError   /* zstd_prefix.h, undone just above */
 /*! ZSTD_isError() :
  *  tells if a return value is an error code
  *  symbol is required for external callers */

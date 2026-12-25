@@ -1,3 +1,4 @@
+#include "zstd_prefix.h"
 /*
  * Copyright (c) Meta Platforms, Inc. and affiliates.
  * All rights reserved.

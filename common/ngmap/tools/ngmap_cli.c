@@ -32,9 +32,13 @@
 /* Milliseconds on a monotonic clock: the tool exists to time the codec, so
    it must not care what the wall clock does (or in what units it ticks). */
 static double now_ms(void) {
+#ifdef _WIN32
+    return (double)clock() * 1000.0 / CLOCKS_PER_SEC;
+#else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1000000.0;
+#endif
 }
 
 static void usage(void) {

@@ -67,3 +67,6 @@ target_link_libraries(Util
         vxl
         mersenne_twister
 )
+
+# Physics.c: no fused multiply-adds (clang reads the pragma in the file)
+target_compile_options(Util PRIVATE $<$<C_COMPILER_ID:GNU>:-ffp-contract=off>)
