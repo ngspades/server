@@ -3652,6 +3652,7 @@ const char* ERR_getErrorString(ERR_enum code)
 /* **************************************************************
 *  Error Management
 ****************************************************************/
+#undef FSE_isError   /* zstd_prefix.h */
 #define FSE_isError ERR_isError
 #define FSE_STATIC_ASSERT(c) DEBUG_STATIC_ASSERT(c)   /* use only *after* variable declarations */
 
@@ -15541,6 +15542,7 @@ ZSTD_WEAK_ATTR void ZSTD_trace_decompress_end(
 #undef ZSTD_isError   /* zstd_prefix.h */
 #define ZSTD_isError ERR_isError   /* for inlining */
 #define FSE_isError  ERR_isError
+#undef HUF_isError   /* zstd_prefix.h */
 #define HUF_isError  ERR_isError
 
 

@@ -14,5 +14,6 @@ python3 combine.py -r ../../lib -x legacy/zstd_legacy.h -o zstd.c zstd-in.c
 ```
 
 `zstd_prefix.h` holds one `#define <symbol> ngmap_<symbol>` for each name that
-`nm -g --defined-only` lists for the object of the unchanged `zstd.c`. zstd redefines `ZSTD_isError`
-inside, so `zstd.c` has a `#undef` before that and the `#define` again after it.
+`nm -g --defined-only` lists for the object of the unchanged `zstd.c`. zstd redefines three of
+them inside (`ZSTD_isError`, `FSE_isError`, `HUF_isError`), so `zstd.c` has a
+`#undef` before that, and `ZSTD_isError`'s `#define` again after it.
