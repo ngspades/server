@@ -269,6 +269,16 @@ static std::vector<uint8_t> SyntheticVxl(int W, int H, int D, uint32_t seed) {
     return ngmap::WriteVxl(m);
 }
 
+static std::vector<uint8_t> Repack(const std::vector<uint8_t>& in, int version) {
+    uint8_t* out = nullptr;
+    size_t n = 0;
+    int r = ngmap_repack(in.data(), in.size(), version, &out, &n);
+    CHECK(r == NGMAP_OK && ngmap_version(out, n) == version, "repack to version %d: %s", version, ngmap_strerror(r));
+    std::vector<uint8_t> v(out, out + n);
+    std::free(out);
+    return v;
+}
+
 struct FuzzCount {
     int ok = 0, rejected = 0;
 };
@@ -409,28 +419,44 @@ static void TestMalformed(const fs::path* realMap, int D) {
         return;
     std::vector<uint8_t> stream(ng, ng + ngSize);
     std::free(ng);
-    std::vector<uint8_t> payload = Inflate(stream);
+    CHECK(ngmap_version(stream.data(), stream.size()) == NGMAP_VERSION_ZSTD, "the encoder writes version 2");
+    std::vector<uint8_t> zlib = Repack(stream, NGMAP_VERSION_ZLIB);
+    CHECK(Repack(zlib, NGMAP_VERSION_ZSTD) == stream, "version 2 changed through version 1");
+    std::vector<uint8_t> payload = Inflate(zlib);
 
     {
         FuzzCount fc;
         DecodeOne(stream.data(), stream.size(), fc);
-        CHECK(fc.ok == 1, "synthetic map does not decode");
+        DecodeOne(zlib.data(), zlib.size(), fc);
+        CHECK(fc.ok == 2, "synthetic map does not decode");
     }
 
     std::mt19937 rng(42);
-    FuzzCount trunc, flips, ptrunc, pflips, junk;
+    FuzzCount trunc, flips, zflips, ptrunc, pflips, junk;
 
     // truncated compressed stream at every length up to 4 KiB, then a stride
     for (size_t n = 0; n < stream.size(); n += (n < 4096 ? 1 : 97))
         DecodeOne(stream.data(), n, trunc);
 
-    // bit flips in the compressed stream (mostly caught by inflate)
+    // bit flips in the compressed stream (mostly caught by zstd, or inflate),
+    // through the decoder and through ngmap_repack
     for (int i = 0; i < 3000; i++) {
         std::vector<uint8_t> s = stream;
         int k = 1 + static_cast<int>(rng() % 4);
         for (int j = 0; j < k; j++)
             s[rng() % s.size()] ^= static_cast<uint8_t>(1u << (rng() % 8));
         DecodeOne(s.data(), s.size(), flips);
+        uint8_t* out = nullptr;
+        size_t outSize = 0;
+        if (i % 4 == 0) {
+            int rc = ngmap_repack(s.data(), s.size(), NGMAP_VERSION_ZLIB, &out, &outSize);
+            CHECK((rc == NGMAP_OK) == (out != nullptr), "repack error path left a buffer");
+            std::free(out);
+        } else if (i % 4 == 1) {
+            s = zlib;
+            s[rng() % s.size()] ^= static_cast<uint8_t>(1u << (rng() % 8));
+            DecodeOne(s.data(), s.size(), zflips);
+        }
     }
 
     // the same on the decompressed payload, re-deflated, so the corruption
@@ -492,12 +518,21 @@ static void TestMalformed(const fs::path* realMap, int D) {
             b = static_cast<uint8_t>(rng());
         DecodeOne(g.data(), g.size(), junk);
         DecodeOne(g.data(), 0, junk);
+        // a payload that goes on past what a map this size can hold
+        std::vector<uint8_t> bomb = header(1, 1, 64, 100);
+        bomb.resize(1 << 20);
+        std::vector<uint8_t> bs = Deflate(bomb, 9);
+        uint8_t* out = nullptr;
+        size_t outSize = 0;
+        CHECK(ngmap_repack(bs.data(), bs.size(), NGMAP_VERSION_ZSTD, &out, &outSize) == NGMAP_ERR_TOO_LARGE && !out,
+              "repack followed a payload past its bound");
     }
 
     std::printf("malformed input (synthetic %dx%dx%d map, stream %zu bytes, payload %zu bytes):\n", W, H, D,
                 stream.size(), payload.size());
     std::printf("  truncated stream     %5d rejected %5d decoded\n", trunc.rejected, trunc.ok);
     std::printf("  stream bit flips     %5d rejected %5d decoded\n", flips.rejected, flips.ok);
+    std::printf("  zlib stream flips    %5d rejected %5d decoded\n", zflips.rejected, zflips.ok);
     std::printf("  truncated payload    %5d rejected %5d decoded\n", ptrunc.rejected, ptrunc.ok);
     std::printf("  payload bit flips    %5d rejected %5d decoded\n", pflips.rejected, pflips.ok);
     std::printf("  hostile headers/junk %5d rejected %5d decoded\n", junk.rejected, junk.ok);
@@ -513,7 +548,7 @@ static void TestMalformed(const fs::path* realMap, int D) {
             FuzzCount fc;
             for (int i = 0; i < 40; i++)
                 DecodeOne(rng_, rs * static_cast<size_t>(i) / 40, fc);
-            std::vector<uint8_t> p = Inflate(std::vector<uint8_t>(rng_, rng_ + rs));
+            std::vector<uint8_t> p = Inflate(Repack(std::vector<uint8_t>(rng_, rng_ + rs), NGMAP_VERSION_ZLIB));
             for (int i = 0; i < 40; i++) {
                 std::vector<uint8_t> t(p.begin(), p.begin() + static_cast<long>(p.size() * static_cast<size_t>(i) / 40));
                 std::vector<uint8_t> s = Deflate(t, 1);

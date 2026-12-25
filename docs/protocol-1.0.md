@@ -653,7 +653,7 @@ applies.
 | locale | `string` | e.g. `"pt_BR"`, ≤ 256 bytes |
 | playerName | `string` | |
 | nonce | `bytes` | client nonce, 256 random bytes |
-| mapQuality | `u8` | 1..100; the server clamps it to 20..100 (`cg_mapQuality`). **[1.0]** 0 = "send VXL" |
+| mapQuality | `u8` | 1..100; the server clamps it to 20..100 (`cg_mapQuality`). **[1.0]** 0 = "send VXL"; 128 added = "I read ngmap version 2" |
 
 **[1.0] Map format negotiation.** The reference client always sends 1..100
 and always gets ngmap. We give the value 0, which the reference never sends,
@@ -664,9 +664,14 @@ OpenSpades client on ngmap, and lets a client without the codec (or a test)
 ask for VXL. The server still answers VXL to a 1..100 client when ngmap is
 not possible (encoding failed, map above the ngmap limits), so a client must
 honour `map-format` in the GameStateHeader (7.1), not assume what it asked
-for. **Our server no longer reads `mapQuality`**: every join gets the map's
-stored ngmap at quality 100 as it is (7.1), so our client sends 100 and has
-no map quality setting.
+for. **Our server no longer reads the quality in it**: every join gets the
+map's ngmap at quality 100 (7.1), so our client has no map quality setting.
+
+**ngmap version 2** (7.5). A client that reads it adds 128 to `mapQuality`
+(ours sends 228, `P10_MAP_QUALITY_V2 | 100`) and the server then sends version
+2, or version 1 while version 2 is still being made. Without the 128 the server
+only ever sends version 1. `map-format` is `ngmap` for both: the stream's first
+bytes say which it is.
 
 The session nonce is `serverNonce || clientNonce`. It is what certificates sign
 (6.3).
@@ -882,7 +887,19 @@ After this packet the connection is in `Game`.
 
 #### `ngmap` [ref] (`Client/GameMap_ngmap.cpp`)
 
-The whole stream is a **zlib** stream (`DeflateStream` calls `deflateInit`,
+**Two versions** (version 2 is ours, not in the reference). They hold the same
+payload, described below, and differ in its compression only:
+
+| Version | Container | First bytes |
+| --- | --- | --- |
+| 1 | one zlib stream | `78 ..` |
+| 2 | one zstd frame with its content checksum, window at most 128 MiB | `28 B5 2F FD` |
+
+Version 2 is smaller because zstd finds repeats across the whole payload, zlib
+only 32 KiB back. `ngmap_repack` turns either into the other without loss, and
+`ngmap_decode` reads both.
+
+In version 1 the whole stream is a **zlib** stream (`DeflateStream` calls `deflateInit`,
 so it has the 2-byte zlib header and the Adler-32 trailer, not raw deflate).
 Decompressed:
 

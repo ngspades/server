@@ -24,6 +24,13 @@ extern "C" {
    z / 64: one word up to a depth of 64, four at 256. */
 #define NGMAP_COLUMN_WORDS(depth) (((depth) + 63) / 64)
 
+/* The two versions of the format hold the same payload and differ in how it is
+   compressed: 1 is a zlib stream, 2 a zstd frame, smaller because zstd finds
+   repeats further apart than zlib's 32 KiB. The first bytes tell them apart,
+   and every decoder here reads both. */
+#define NGMAP_VERSION_ZLIB 1
+#define NGMAP_VERSION_ZSTD 2
+
 enum {
     NGMAP_OK = 0,
     NGMAP_ERR_ARGS = 1,      /* bad argument (null pointer, quality, size) */
@@ -37,7 +44,8 @@ enum {
 /*
  * Encodes a VXL map. quality is 1..100 (100 keeps colours within 1 step per
  * channel; lower values use the JPEG tiles and coarser colour models).
- * On success *out is allocated with malloc() and the caller frees it.
+ * On success *out is allocated with malloc() and the caller frees it. The
+ * stream is version 2; ngmap_repack makes version 1 of it.
  */
 int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int depth, int quality,
                  uint8_t** out, size_t* out_size);
@@ -69,6 +77,16 @@ typedef int (*ngmap_size_fn)(void* user, int width, int height, int depth);
 typedef void (*ngmap_column_fn)(void* user, int x, int y, const uint64_t* solid, const uint64_t* colored,
                                 const uint32_t* colors);
 int ngmap_decode_columns(const uint8_t* data, size_t size, ngmap_size_fn on_size, ngmap_column_fn on_column, void* user);
+
+/* The version of a stream by its first bytes, 0 when it is neither. */
+int ngmap_version(const uint8_t* data, size_t size);
+
+/*
+ * The same map in the other version of the format, losslessly: only the
+ * compression changes. Safe on untrusted input. On success *out is
+ * malloc()ed and the caller frees it.
+ */
+int ngmap_repack(const uint8_t* data, size_t size, int version, uint8_t** out, size_t* out_size);
 
 /* Human readable name of an error code. */
 const char* ngmap_strerror(int err);

@@ -10,12 +10,15 @@
  *
  *   ngmap_cli encode <in.vxl> <out.ngmap> [quality] [w h d]
  *   ngmap_cli decode <in.ngmap> <out.vxl> [voxlap]
+ *   ngmap_cli repack <in.ngmap> <out.ngmap> [1|2]
  *
  * quality is 1..100 (80 by default) and w h d the VXL's size (512 512 64,
  * the Ace of Spades map) for maps whose file does not say. Voxlap's own files
  * (Voxed) do: a header with the width, the height and a camera, 256 deep.
  * Encode reads it when it is there; decode writes one when asked to, with a
- * camera over the middle of the map (an ngmap holds none). Both halves
+ * camera over the middle of the map (an ngmap holds none). Repack writes the
+ * same map as the other version of the format (2, zstd, by default; 1 is the
+ * zlib one older programs read) without losing anything. They all
  * print the sizes and the time they took. Exit 1 on any failure: bad
  * arguments, a malformed file, or no room for the output.
  */
@@ -36,7 +39,8 @@ static double now_ms(void) {
 
 static void usage(void) {
     fprintf(stderr, "usage: ngmap_cli encode <in.vxl> <out.ngmap> [quality] [w h d]\n"
-                    "       ngmap_cli decode <in.ngmap> <out.vxl> [voxlap]\n");
+                    "       ngmap_cli decode <in.ngmap> <out.vxl> [voxlap]\n"
+                    "       ngmap_cli repack <in.ngmap> <out.ngmap> [1|2]\n");
 }
 
 /* Voxlap's file header, little endian: u32 magic, u32 width, u32 height and
@@ -232,11 +236,44 @@ static int cmd_decode(int argc, char** argv) {
     return ok ? 0 : 1;
 }
 
+static int cmd_repack(int argc, char** argv) {
+    int version = NGMAP_VERSION_ZSTD;
+    if (argc != 4 && argc != 5) {
+        usage();
+        return 1;
+    }
+    if (argc == 5 && !parse_int(argv[4], "version", 1, 2, &version))
+        return 1;
+    size_t size = 0;
+    uint8_t* data = read_file(argv[2], &size);
+    if (!data)
+        return 1;
+    int from = ngmap_version(data, size);
+    uint8_t* out = NULL;
+    size_t out_size = 0;
+    double start = now_ms();
+    int err = ngmap_repack(data, size, version, &out, &out_size);
+    double elapsed = now_ms() - start;
+    free(data);
+    if (err != NGMAP_OK) {
+        fprintf(stderr, "ngmap_cli: repack: %s\n", ngmap_strerror(err));
+        return 1;
+    }
+    int ok = write_file(argv[3], NULL, 0, out, out_size);
+    if (ok)
+        printf("ngmap_cli: %s: version %i, %zu bytes, from version %i, %zu bytes, in %.0f ms\n", argv[3], version,
+               out_size, from, size, elapsed);
+    free(out);
+    return ok ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     if (argc >= 2 && strcmp(argv[1], "encode") == 0)
         return cmd_encode(argc, argv);
     if (argc >= 2 && strcmp(argv[1], "decode") == 0)
         return cmd_decode(argc, argv);
+    if (argc >= 2 && strcmp(argv[1], "repack") == 0)
+        return cmd_repack(argc, argv);
     usage();
     return 1;
 }

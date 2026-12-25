@@ -9,10 +9,11 @@
  * server sends no 0.75 packets at all.
  *
  * Handshake, map transfer, GameStateFinal. The map goes as ngmap when the
- * client's InitiateConnection.mapQuality is 1..100 and as zlib VXL when it is
- * 0 (docs/protocol-1.0.md 6.2, 7.1). ngmap is encoded on a background thread
- * from a VXL snapshot and cached per (map, quality); the edits made after the
- * snapshot are replayed to the joiner as TerrainUpdate.
+ * map fits it, else as zlib VXL (docs/protocol-1.0.md 6.2, 7.1): version 2
+ * (zstd) when the client's mapQuality has P10_MAP_QUALITY_V2, else 1. ngmap
+ * is encoded on a background thread from a VXL snapshot and cached per (map,
+ * quality); the edits made after the snapshot are replayed to the joiner as
+ * TerrainUpdate.
  */
 
 #include <Server/Structs/PlayerStruct.h>

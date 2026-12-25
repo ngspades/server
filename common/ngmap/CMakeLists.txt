@@ -21,9 +21,9 @@ find_package(ZLIB REQUIRED)
 
 set(SANITIZE -fsanitize=address,undefined -fno-sanitize-recover=all)
 
-# vendored public domain encoder: kept as upstream wrote it, so only its own
+# vendored JPEG encoder and zstd: kept as upstream wrote them, so only its own
 # warnings are relaxed
-add_library(ngmap_jpge OBJECT jpge.cpp)
+add_library(ngmap_jpge OBJECT jpge.cpp ../zstd/zstd.c)
 target_compile_options(ngmap_jpge PRIVATE -w -g -O1 ${SANITIZE})
 
 # the codec as the single static library the client and the server link, so
@@ -33,6 +33,7 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/ngmap.cmake)
 add_executable(test_ngmap ngmap.cpp vxl.cpp tests/test_ngmap.cpp tests/c_api_check.c
     $<TARGET_OBJECTS:ngmap_jpge>)
 target_link_libraries(test_ngmap PRIVATE ZLIB::ZLIB)
+target_include_directories(test_ngmap PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
 # at least as strict as the server (-Werror), plus conversions: the decoder
 # reads bytes from strangers on the internet
