@@ -5,8 +5,11 @@
  * grenade flight. Clients run the same arithmetic, so everything is single
  * precision, evaluated in the stated order, with truncating conversions. */
 
-/* Keep the compiler from fusing multiply-adds: results must match the client. */
+/* Keep the compiler from fusing multiply-adds: results must match the client.
+   GCC does not know the pragma: CMakeLists.txt gives it -ffp-contract=off. */
+#ifdef __clang__
 #pragma STDC FP_CONTRACT OFF
+#endif
 
 #include <Server/Classes.h>
 #include <Server/Gamemodes/Gamemode.h>

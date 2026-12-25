@@ -269,6 +269,10 @@ static void _on_initiate(server_t* server, player_t* player, const uint8_t* data
  *   cache entry made from it) and replayed to the joiner as one TerrainUpdate
  *   batch right after its GameStateHeader; the client keeps it until the map
  *   is decoded, like the live TerrainUpdates of 7.3;
+ * - a client that reads ngmap version 2 gets it, an older one version 1: one
+ *   payload, compressed twice. The thread makes both; for a stored stream it
+ *   makes the one the file is not (a "repack"), and until then a client that
+ *   reads both gets the file's own;
  * - joiners asking for the same quality share a running encoding, and the
  *   result is cached per (map, quality) while its edit log stays small. A new
  *   map (map_load) bumps the epoch, which drops the cache.
@@ -290,8 +294,9 @@ typedef struct p10_map_job {
     uint8_t*            vxl; /* written and freed by the thread */
     size_t              vxl_size;
     map_store_t            raw; /* the map's blocks at the snapshot, read by the thread */
-    uint8_t*            out;
-    size_t              out_size;
+    uint8_t*            out[2]; /* by version - 1; a repack's input is one of them */
+    size_t              out_size[2];
+    uint8_t             repack;
     int                 err;
     uint64_t            encode_ns;
     uint8_t             fail_for_test; /* SP_NGMAP_FAIL: exercise the VXL fallback */
@@ -305,8 +310,8 @@ typedef struct {
     uint8_t        stored; /* the map file's own stream, not an encoding of the live map */
     uint32_t       epoch;
     int            quality;
-    uint8_t*       data;
-    size_t         size, vxl_size;
+    uint8_t*       data[2]; /* by version - 1; NULL not made yet */
+    size_t         size[2], vxl_size;
     uint64_t       encode_ns, last_use;
     p10_cell_log_t edits;
 } p10_map_cache_t;
@@ -350,7 +355,8 @@ static void _cell_log_add(p10_cell_log_t* log, uint32_t cell, size_t limit)
 
 static void _cache_drop(p10_map_cache_t* slot)
 {
-    free(slot->data);
+    free(slot->data[0]);
+    free(slot->data[1]);
     _cell_log_free(&slot->edits);
     memset(slot, 0, sizeof *slot);
 }
@@ -555,6 +561,7 @@ static int _begin_vxl(server_t* server, player_t* player, const char* why)
 static void _begin_ngmap(server_t*             server,
                          player_t*             player,
                          int                   quality,
+                         int                   version,
                          const uint8_t*        data,
                          size_t                size,
                          size_t                vxl_size,
@@ -575,11 +582,12 @@ static void _begin_ngmap(server_t*             server,
         _kick(player, "Server out of memory while preparing the map");
         return;
     }
-    LOG_INFO("proto10: sending map %s to %s (#%hhu) as ngmap q%d, %zu bytes (VXL %zu) from %s (encoded in %llu ms), "
+    LOG_INFO("proto10: sending map %s to %s (#%hhu) as ngmap v%d q%d, %zu bytes (VXL %zu) from %s (encoded in %llu ms), "
              "%zu edits replayed",
              server->map_name,
              player->name,
              player->id,
+             version,
              quality,
              size,
              vxl_size,
@@ -588,8 +596,9 @@ static void _begin_ngmap(server_t*             server,
              edits->count);
     evt_log(player,
             "proto10",
-            "map_start name=%s format=ngmap quality=%d bytes=%zu vxl_bytes=%zu source=%s encode_ms=%llu replayed=%zu",
+            "map_start name=%s format=ngmap version=%d quality=%d bytes=%zu vxl_bytes=%zu source=%s encode_ms=%llu replayed=%zu",
             server->map_name,
+            version,
             quality,
             size,
             vxl_size,
@@ -602,6 +611,14 @@ static void* _encode_thread(void* arg)
 {
     p10_map_job_t* job = (p10_map_job_t*) arg;
     uint64_t       t0  = get_real_nanos();
+    if (job->repack) {
+        int have = job->out[1] != NULL;
+        job->err = ngmap_repack(job->out[have], job->out_size[have], have ? NGMAP_VERSION_ZLIB : NGMAP_VERSION_ZSTD,
+                                &job->out[!have], &job->out_size[!have]);
+        job->encode_ns = get_real_nanos() - t0;
+        atomic_store_explicit(&job->done, 1, memory_order_release);
+        return NULL;
+    }
     job->vxl           = _vxl_of(&job->raw, &job->vxl_size);
     if (job->vxl == NULL) {
         job->err = NGMAP_ERR_INTERNAL;
@@ -609,7 +626,10 @@ static void* _encode_thread(void* arg)
         job->err = NGMAP_ERR_INTERNAL;
     } else {
         job->err = ngmap_encode(
-        job->vxl, job->vxl_size, job->width, job->height, job->depth, job->quality, &job->out, &job->out_size);
+        job->vxl, job->vxl_size, job->width, job->height, job->depth, job->quality, &job->out[1], &job->out_size[1]);
+        if (job->err == NGMAP_OK) {
+            job->err = ngmap_repack(job->out[1], job->out_size[1], NGMAP_VERSION_ZLIB, &job->out[0], &job->out_size[0]);
+        }
     }
     job->encode_ns = get_real_nanos() - t0;
     free(job->vxl);
@@ -655,14 +675,52 @@ static p10_map_job_t* _start_job(server_t* server, const char* save)
     return job;
 }
 
+/* the version a slot's stored stream is not, made in the background */
+static void _start_repack(const p10_map_cache_t* slot)
+{
+    int            have = slot->data[1] != NULL;
+    p10_map_job_t* job  = (p10_map_job_t*) calloc(1, sizeof *job);
+    if (job == NULL || (job->out[have] = (uint8_t*) malloc(slot->size[have])) == NULL) {
+        free(job);
+        return;
+    }
+    memcpy(job->out[have], slot->data[have], slot->size[have]);
+    job->out_size[have] = slot->size[have];
+    job->repack         = 1;
+    job->epoch          = p10_map_epoch;
+    job->quality        = slot->quality;
+    atomic_init(&job->done, 0);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, _encode_thread, job) != 0) {
+        free(job->out[have]);
+        free(job);
+        LOG_WARNING("proto10: could not start the ngmap repack thread");
+        return;
+    }
+    pthread_detach(thread);
+    job->next    = p10_map_jobs;
+    p10_map_jobs = job;
+}
+
+static p10_map_job_t* _running_job(int repack, int quality)
+{
+    for (p10_map_job_t* job = p10_map_jobs; job != NULL; job = job->next) {
+        if (job->repack == repack && job->epoch == p10_map_epoch && job->quality == quality && !job->edits.overflow) {
+            return job;
+        }
+    }
+    return NULL;
+}
+
 static void _start_map_transfer(server_t* server, player_t* player)
 {
     map_store_t* map = &server->s_map.map;
     _free_map_queue(player);
     player->p10_map_job = NULL;
 
-    /* the client's mapQuality is no longer read: every 1.0 join is ngmap at
-       the served quality, VXL only for a map ngmap cannot hold */
+    /* of the client's mapQuality only the version it reads counts: every 1.0
+       join is ngmap at the served quality, VXL only for a map ngmap cannot
+       hold */
     if (map->size_x > NGMAP_MAX_WIDTH || map->size_y > NGMAP_MAX_HEIGHT || map->size_z > P10_NGMAP_WIRE_DEPTH) {
         if (!_begin_vxl(server, player, "map_too_large_for_ngmap")) {
             _kick(player, "Server out of memory while preparing the map");
@@ -670,16 +728,31 @@ static void _start_map_transfer(server_t* server, player_t* player)
         return;
     }
     int quality = P10_NGMAP_SERVED;
+    int reads2  = player->p10_map_quality >= P10_MAP_QUALITY_V2;
 
+    p10_map_job_t* job = NULL;
     for (int i = 0; i < P10_NGMAP_CACHE_SLOTS; i++) {
         p10_map_cache_t* slot = &p10_map_cache[i];
         if (slot->used && slot->epoch == p10_map_epoch && slot->quality == quality) {
             slot->last_use = get_real_nanos();
+            int v = reads2 && slot->data[1] != NULL;
+            if (slot->data[v] == NULL) {
+                /* an older client and a version 2 file: its repack */
+                job = _running_job(1, quality);
+                if (job == NULL) {
+                    if (!_begin_vxl(server, player, "no_ngmap_v1")) {
+                        _kick(player, "Server out of memory while preparing the map");
+                    }
+                    return;
+                }
+                break;
+            }
             _begin_ngmap(server,
                          player,
                          quality,
-                         slot->data,
-                         slot->size,
+                         v + 1,
+                         slot->data[v],
+                         slot->size[v],
                          slot->vxl_size,
                          slot->encode_ns,
                          &slot->edits,
@@ -688,11 +761,8 @@ static void _start_map_transfer(server_t* server, player_t* player)
         }
     }
 
-    p10_map_job_t* job;
-    for (job = p10_map_jobs; job != NULL; job = job->next) {
-        if (job->epoch == p10_map_epoch && job->quality == quality && !job->edits.overflow) {
-            break;
-        }
+    if (job == NULL) {
+        job = _running_job(0, quality);
     }
     if (job == NULL) {
         job = _start_job(server, NULL);
@@ -740,21 +810,23 @@ void proto10_session_map_stored(server_t* server, const uint8_t* data, size_t si
     if (slot->used) {
         _cache_drop(slot);
     }
-    slot->data = (uint8_t*) malloc(size);
-    if (slot->data == NULL) {
+    int v          = ngmap_version(data, size) == NGMAP_VERSION_ZSTD;
+    slot->data[v]  = (uint8_t*) malloc(size);
+    if (slot->data[v] == NULL) {
         return;
     }
-    memcpy(slot->data, data, size);
+    memcpy(slot->data[v], data, size);
     slot->used     = 1;
     slot->stored   = 1;
     slot->epoch    = p10_map_epoch;
     slot->quality  = P10_NGMAP_SERVED;
-    slot->size     = size;
+    slot->size[v]  = size;
     slot->vxl_size = server->s_map.map_size;
     slot->last_use = get_real_nanos();
     /* a log line, no EVT: a benchmark's second run finds what the first
        kept, and the matches would differ by it (tools/bench.py check) */
-    LOG_INFO("proto10: map %s served from its stored ngmap (%s, %zu bytes)", server->map_name, from, size);
+    LOG_INFO("proto10: map %s served from its stored ngmap (%s, version %d, %zu bytes)", server->map_name, from, v + 1, size);
+    _start_repack(slot);
 }
 
 void proto10_session_map_ready(server_t* server, const char* save)
@@ -774,8 +846,54 @@ void proto10_session_map_ready(server_t* server, const char* save)
     }
 }
 
+/* a repack is done: the slot it was made of, when it is still there, has both
+   versions now, and who waited for it joins again */
+static void _finish_repack(server_t* server, p10_map_job_t* job)
+{
+    if (job->err != NGMAP_OK) {
+        LOG_WARNING("proto10: ngmap repack of %s failed (%s)", server->map_name, ngmap_strerror(job->err));
+    }
+    for (int i = 0; i < P10_NGMAP_CACHE_SLOTS && job->err == NGMAP_OK; i++) {
+        p10_map_cache_t* slot = &p10_map_cache[i];
+        if (!slot->used || !slot->stored || slot->epoch != job->epoch || slot->quality != job->quality) {
+            continue;
+        }
+        for (int v = 0; v < 2; v++) {
+            if (slot->data[v] == NULL && slot->size[!v] == job->out_size[!v] &&
+                memcmp(slot->data[!v], job->out[!v], job->out_size[!v]) == 0) {
+                slot->data[v] = job->out[v];
+                slot->size[v] = job->out_size[v];
+                job->out[v]   = NULL;
+                LOG_INFO("proto10: map %s repacked as ngmap version %d in %llu ms, %zu bytes (from %zu)",
+                         server->map_name, v + 1, (unsigned long long) (job->encode_ns / 1000000ull), slot->size[v],
+                         slot->size[!v]);
+                break;
+            }
+        }
+        break;
+    }
+    player_t *player, *tmp;
+    HASH_ITER(hh, server->players, player, tmp)
+    {
+        if (player->protocol == PROTOCOL_10 && player->p10_map_job == job) {
+            player->p10_map_job = NULL;
+            if (player->p10_state == P10_STATE_PREPARING_MAP) {
+                _start_map_transfer(server, player);
+            }
+        }
+    }
+    free(job->out[0]);
+    free(job->out[1]);
+    _cell_log_free(&job->edits);
+    free(job);
+}
+
 static void _finish_job(server_t* server, p10_map_job_t* job)
 {
+    if (job->repack) {
+        _finish_repack(server, job);
+        return;
+    }
     int              stale = job->epoch != p10_map_epoch || job->edits.overflow;
     p10_map_cache_t* slot  = NULL;
 
@@ -785,18 +903,19 @@ static void _finish_job(server_t* server, p10_map_job_t* job)
                     job->quality,
                     ngmap_strerror(job->err));
     } else {
-        LOG_INFO("proto10: map %s encoded as ngmap q%d in %llu ms: %zu bytes (VXL %zu)%s",
+        LOG_INFO("proto10: map %s encoded as ngmap q%d in %llu ms: %zu bytes, %zu as version 1 (VXL %zu)%s",
                  server->map_name,
                  job->quality,
                  (unsigned long long) (job->encode_ns / 1000000ull),
-                 job->out_size,
+                 job->out_size[1],
+                 job->out_size[0],
                  job->vxl_size,
                  stale ? ", stale" : "");
     }
     /* a load's encoding is of the map file as it was read (its snapshot was
        taken before any edit): kept for the next load of that file */
     if (job->err == NGMAP_OK && job->save[0] != '\0') {
-        _save_stream(job->save, job->out, job->out_size);
+        _save_stream(job->save, job->out[1], job->out_size[1]);
     }
     if (job->err == NGMAP_OK && !stale && job->edits.count <= P10_NGMAP_CACHE_MAX_EDITS) {
         /* same quality first, then a free slot, then the least recently used */
@@ -825,13 +944,15 @@ static void _finish_job(server_t* server, p10_map_job_t* job)
         slot->stored    = job->save[0] != '\0';
         slot->epoch     = job->epoch;
         slot->quality   = job->quality;
-        slot->data      = job->out;
-        slot->size      = job->out_size;
+        for (int v = 0; v < 2; v++) {
+            slot->data[v] = job->out[v];
+            slot->size[v] = job->out_size[v];
+        }
         slot->vxl_size  = job->vxl_size;
         slot->encode_ns = job->encode_ns;
         slot->last_use  = get_real_nanos();
         slot->edits     = job->edits;
-        job->out        = NULL;
+        job->out[0] = job->out[1] = NULL;
         memset(&job->edits, 0, sizeof job->edits);
     }
 
@@ -845,6 +966,7 @@ static void _finish_job(server_t* server, p10_map_job_t* job)
         if (player->p10_state != P10_STATE_PREPARING_MAP) {
             continue;
         }
+        int v = player->p10_map_quality >= P10_MAP_QUALITY_V2;
         if (stale) {
             /* the map changed under it, or its edit log was dropped */
             _start_map_transfer(server, player);
@@ -857,8 +979,9 @@ static void _finish_job(server_t* server, p10_map_job_t* job)
             _begin_ngmap(server,
                          player,
                          slot->quality,
-                         slot->data,
-                         slot->size,
+                         v + 1,
+                         slot->data[v],
+                         slot->size[v],
                          slot->vxl_size,
                          slot->encode_ns,
                          &slot->edits,
@@ -867,15 +990,17 @@ static void _finish_job(server_t* server, p10_map_job_t* job)
             _begin_ngmap(server,
                          player,
                          job->quality,
-                         job->out,
-                         job->out_size,
+                         v + 1,
+                         job->out[v],
+                         job->out_size[v],
                          job->vxl_size,
                          job->encode_ns,
                          &job->edits,
                          "fresh");
         }
     }
-    free(job->out);
+    free(job->out[0]);
+    free(job->out[1]);
     _cell_log_free(&job->edits);
     _raw_release(&job->raw);
     free(job);

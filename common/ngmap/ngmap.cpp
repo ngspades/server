@@ -4,7 +4,8 @@
 // ngmap codec: AoS VXL <-> ngmap stream (protocol 1.0 map data), plus the
 // column-wise decoder used to build libvxl maps directly.
 //
-// Stream layout (one zlib stream, little endian):
+// Payload layout (one zlib stream in version 1, one zstd frame in version 2,
+// little endian):
 //   u32 signature, u16 w, u16 h, u16 d, u8 quality,
 //   geometry (one entry per column and 64 voxels of depth, snake order),
 //   u32 jpegLength, JPEG atlas,
@@ -15,9 +16,15 @@
 
 #include "ngmap.h"
 #include "vxl.h"
+#ifndef NGMAP_NO_ENCODER
 #include "jpge.h"
+#endif
 
+#ifndef NGMAP_NO_ZLIB
 #include <zlib.h>
+#endif
+#include <zstd/zstd.h>
+#include <zstd/zstd_errors.h>
 
 #include <climits>
 #include <cstdlib>
@@ -74,11 +81,13 @@ inline uint32_t PackRgb(const Rgb& c) {
     return static_cast<uint32_t>(c.r) | (static_cast<uint32_t>(c.g) << 8) | (static_cast<uint32_t>(c.b) << 16);
 }
 
+#ifndef NGMAP_NO_ENCODER
 inline Rgb UnpackRgb(uint32_t v) {
     return MakeRgb(static_cast<int>(v & 0xffu), static_cast<int>((v >> 8) & 0xffu), static_cast<int>((v >> 16) & 0xffu));
 }
 
 inline int Sqr(int v) { return v * v; }
+#endif
 
 // 8x8x8 cell flags: needs[cx][cy], bit j = layer z0 + j of that column.
 typedef uint8_t Needs[8][8];
@@ -208,22 +217,56 @@ void ComputeMaps(const Needs& n, CellMaps& cm) {
 }
 
 // ---------------------------------------------------------------------------
-// Streaming zlib reader
+// Streaming reader of either version's payload
+
+int VersionOf(const uint8_t* data, size_t size) {
+    if (size >= 4 && data[0] == 0x28 && data[1] == 0xB5 && data[2] == 0x2F && data[3] == 0xFD)
+        return NGMAP_VERSION_ZSTD;
+    // zlib: deflate, and the header's check bits
+    if (size >= 2 && (data[0] & 0x0F) == 8 && ((data[0] << 8) | data[1]) % 31 == 0)
+        return NGMAP_VERSION_ZLIB;
+    return 0;
+}
 
 class Inflater {
 public:
-    Inflater(const uint8_t* data, size_t size) : buf_(kBufSize), pos_(0), len_(0), ended_(false) {
+    Inflater(const uint8_t* data, size_t size)
+        : zstd_(NULL), buf_(kBufSize), pos_(0), len_(0), ended_(false), zlib_(false) {
         if (size > static_cast<size_t>(UINT_MAX))
             throw Error(NGMAP_ERR_TOO_LARGE, "stream too large");
         if (!data || size == 0)
             throw Error(NGMAP_ERR_CORRUPT, "empty stream");
-        std::memset(&zs_, 0, sizeof(zs_));
-        if (inflateInit(&zs_) != Z_OK)
-            throw Error(NGMAP_ERR_NOMEM, "inflateInit failed");
-        zs_.next_in = const_cast<Bytef*>(data);
-        zs_.avail_in = static_cast<uInt>(size);
+        const int version = VersionOf(data, size);
+        if (version == NGMAP_VERSION_ZSTD) {
+            zstd_ = ZSTD_createDCtx();
+            if (!zstd_)
+                throw Error(NGMAP_ERR_NOMEM, "ZSTD_createDCtx failed");
+            // a frame may ask for a window as large as its payload: no more
+            // than our encoder's largest
+            ZSTD_DCtx_setParameter(zstd_, ZSTD_d_windowLogMax, kWindowLog);
+            in_.src = data;
+            in_.size = size;
+            in_.pos = 0;
+#ifndef NGMAP_NO_ZLIB
+        } else if (version == NGMAP_VERSION_ZLIB) {
+            std::memset(&zs_, 0, sizeof(zs_));
+            if (inflateInit(&zs_) != Z_OK)
+                throw Error(NGMAP_ERR_NOMEM, "inflateInit failed");
+            zlib_ = true;
+            zs_.next_in = const_cast<Bytef*>(data);
+            zs_.avail_in = static_cast<uInt>(size);
+#endif
+        } else {
+            throw Error(NGMAP_ERR_CORRUPT, "not an ngmap stream");
+        }
     }
-    ~Inflater() { inflateEnd(&zs_); }
+    ~Inflater() {
+#ifndef NGMAP_NO_ZLIB
+        if (zlib_)
+            inflateEnd(&zs_);
+#endif
+        ZSTD_freeDCtx(zstd_);
+    }
 
     void Read(void* dst, size_t n) {
         uint8_t* p = static_cast<uint8_t*>(dst);
@@ -255,39 +298,81 @@ public:
             v |= static_cast<uint32_t>(U8()) << (8 * i);
         return v;
     }
+    // Everything left, up to `limit` bytes, appended to out.
+    void ReadRest(std::vector<uint8_t>& out, uint64_t limit) {
+        for (;;) {
+            if (pos_ == len_ && (ended_ || !Fill()))
+                return;
+            if (out.size() + (len_ - pos_) > limit)
+                throw Error(NGMAP_ERR_TOO_LARGE, "payload too large");
+            out.insert(out.end(), buf_.begin() + static_cast<long>(pos_), buf_.begin() + static_cast<long>(len_));
+            pos_ = len_;
+        }
+    }
+
+    enum { kWindowLog = 27 };
 
 private:
-    enum { kBufSize = 64 * 1024 };
+    enum { kBufSize = 128 * 1024 };
 
     Inflater(const Inflater&);
     Inflater& operator=(const Inflater&);
 
     void Refill() {
-        for (;;) {
-            if (ended_)
-                throw Error(NGMAP_ERR_CORRUPT, "unexpected end of data");
-            zs_.next_out = &buf_[0];
-            zs_.avail_out = static_cast<uInt>(kBufSize);
-            const int rc = inflate(&zs_, Z_NO_FLUSH);
-            if (rc == Z_STREAM_END)
-                ended_ = true;
-            else if (rc == Z_MEM_ERROR)
-                throw Error(NGMAP_ERR_NOMEM, "out of memory");
-            else if (rc != Z_OK)
-                throw Error(NGMAP_ERR_CORRUPT, "bad compressed data");
+        if (ended_ || !Fill())
+            throw Error(NGMAP_ERR_CORRUPT, "unexpected end of data");
+    }
+
+    // The next bytes into buf_; false when the stream ended without any.
+    bool Fill() {
+        while (!ended_) {
             pos_ = 0;
-            len_ = static_cast<size_t>(kBufSize) - zs_.avail_out;
+            len_ = zstd_ ? FillZstd() : FillZlib();
             if (len_ > 0)
-                return;
-            if (!ended_ && zs_.avail_in == 0)
-                throw Error(NGMAP_ERR_CORRUPT, "truncated data");
+                return true;
         }
+        return false;
+    }
+
+    size_t FillZstd() {
+        ZSTD_outBuffer out = {&buf_[0], static_cast<size_t>(kBufSize), 0};
+        const size_t rc = ZSTD_decompressStream(zstd_, &out, &in_);
+        if (ZSTD_isError(rc))
+            throw Error(ZSTD_getErrorCode(rc) == ZSTD_error_memory_allocation ? NGMAP_ERR_NOMEM : NGMAP_ERR_CORRUPT,
+                        "bad compressed data");
+        if (rc == 0)
+            ended_ = true; // one frame, its checksum verified
+        else if (out.pos == 0 && in_.pos == in_.size)
+            throw Error(NGMAP_ERR_CORRUPT, "truncated data");
+        return out.pos;
+    }
+
+#ifdef NGMAP_NO_ZLIB
+    size_t FillZlib() { throw Error(NGMAP_ERR_INTERNAL, "no zlib"); }
+#else
+    size_t FillZlib() {
+        zs_.next_out = &buf_[0];
+        zs_.avail_out = static_cast<uInt>(kBufSize);
+        const int rc = inflate(&zs_, Z_NO_FLUSH);
+        if (rc == Z_STREAM_END)
+            ended_ = true;
+        else if (rc == Z_MEM_ERROR)
+            throw Error(NGMAP_ERR_NOMEM, "out of memory");
+        else if (rc != Z_OK)
+            throw Error(NGMAP_ERR_CORRUPT, "bad compressed data");
+        const size_t got = static_cast<size_t>(kBufSize) - zs_.avail_out;
+        if (got == 0 && !ended_ && zs_.avail_in == 0)
+            throw Error(NGMAP_ERR_CORRUPT, "truncated data");
+        return got;
     }
 
     z_stream zs_;
+#endif
+    ZSTD_DCtx* zstd_;
+    ZSTD_inBuffer in_;
     std::vector<uint8_t> buf_;
     size_t pos_, len_;
-    bool ended_;
+    bool ended_, zlib_;
 };
 
 // Decoded JPEG atlas (RGB), owned through stb's allocator.
@@ -605,6 +690,7 @@ struct Decoder {
     }
 };
 
+#ifndef NGMAP_NO_ENCODER
 // ---------------------------------------------------------------------------
 // Encoder
 
@@ -713,6 +799,54 @@ private:
     std::vector<uint8_t>& v_;
 };
 
+// The payload as a stream of the given version.
+void Pack(const std::vector<uint8_t>& payload, int version, std::vector<uint8_t>& stream) {
+#ifndef NGMAP_NO_ZLIB
+    if (version == NGMAP_VERSION_ZLIB) {
+        uLongf cap = compressBound(static_cast<uLong>(payload.size()));
+        stream.resize(static_cast<size_t>(cap));
+        if (compress2(&stream[0], &cap, &payload[0], static_cast<uLong>(payload.size()), 9) != Z_OK)
+            throw Error(NGMAP_ERR_INTERNAL, "compress failed");
+        stream.resize(static_cast<size_t>(cap));
+        return;
+    }
+#endif
+    if (version != NGMAP_VERSION_ZSTD)
+        throw Error(NGMAP_ERR_ARGS, "no zlib");
+    struct Context {
+        ZSTD_CCtx* c;
+        Context() : c(ZSTD_createCCtx()) {}
+        ~Context() { ZSTD_freeCCtx(c); }
+    } ctx;
+    if (!ctx.c)
+        throw std::bad_alloc();
+    // up to a 1024 x 1024 map: as small as it gets, at up to half a second a MiB.
+    // Beyond, a map's repeats matter more and the time would be minutes: a
+    // lighter search over the whole payload
+    const bool huge = payload.size() > (16u << 20);
+    ZSTD_CCtx_setParameter(ctx.c, ZSTD_c_compressionLevel, huge ? 12 : 19);
+    ZSTD_CCtx_setParameter(ctx.c, ZSTD_c_checksumFlag, 1);
+    if (huge) {
+        ZSTD_CCtx_setParameter(ctx.c, ZSTD_c_windowLog, Inflater::kWindowLog);
+        ZSTD_CCtx_setParameter(ctx.c, ZSTD_c_enableLongDistanceMatching, 1);
+    }
+    stream.resize(ZSTD_compressBound(payload.size()));
+    const size_t n = ZSTD_compress2(ctx.c, &stream[0], stream.size(), &payload[0], payload.size());
+    if (ZSTD_isError(n))
+        throw Error(ZSTD_getErrorCode(n) == ZSTD_error_memory_allocation ? NGMAP_ERR_NOMEM : NGMAP_ERR_INTERNAL,
+                    "compress failed");
+    stream.resize(n);
+}
+
+// The most a payload of this size can hold: every geometry entry at its
+// longest, a raw block and its share of the JPEG in every cell.
+uint64_t PayloadLimit(int w, int h, int d) {
+    const uint64_t columns = static_cast<uint64_t>(w) * static_cast<uint64_t>(h);
+    const uint64_t cells = static_cast<uint64_t>((w + 7) / 8) * static_cast<uint64_t>((h + 7) / 8) *
+                           static_cast<uint64_t>((d + 7) / 8);
+    return 65536 + 1024 + columns * NGMAP_COLUMN_WORDS(static_cast<uint64_t>(d)) * 65 + cells * (1 + 512 * 3 + 1024);
+}
+
 struct Encoder {
     const Map& map;
     int quality;
@@ -753,11 +887,7 @@ struct Encoder {
         p.bytes.insert(p.bytes.end(), jpg.begin(), jpg.end());
         p.bytes.insert(p.bytes.end(), blocks.bytes.begin(), blocks.bytes.end());
 
-        uLongf cap = compressBound(static_cast<uLong>(p.bytes.size()));
-        stream.resize(static_cast<size_t>(cap));
-        if (compress2(&stream[0], &cap, &p.bytes[0], static_cast<uLong>(p.bytes.size()), 9) != Z_OK)
-            throw Error(NGMAP_ERR_INTERNAL, "compress failed");
-        stream.resize(static_cast<size_t>(cap));
+        Pack(p.bytes, NGMAP_VERSION_ZSTD, stream);
     }
 
     void EncodeAtlas(std::vector<uint8_t>& jpg) {
@@ -1046,6 +1176,8 @@ struct Encoder {
     }
 };
 
+#endif // NGMAP_NO_ENCODER
+
 // ---------------------------------------------------------------------------
 // C boundary helpers
 
@@ -1070,6 +1202,7 @@ void DecodeStream(const uint8_t* data, size_t size, Map& m) {
 
 extern "C" {
 
+#ifndef NGMAP_NO_ENCODER
 int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int depth, int quality, uint8_t** out,
                  size_t* out_size) {
     if (!vxl || !out || !out_size || quality < 1 || quality > 100)
@@ -1093,6 +1226,8 @@ int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int
         return NGMAP_ERR_INTERNAL;
     }
 }
+
+#endif
 
 int ngmap_decode(const uint8_t* data, size_t size, uint8_t** vxl_out, size_t* vxl_size, int* width, int* height,
                  int* depth) {
@@ -1152,6 +1287,43 @@ int ngmap_decode_columns(const uint8_t* data, size_t size, ngmap_size_fn on_size
         return NGMAP_ERR_INTERNAL;
     }
 }
+
+int ngmap_version(const uint8_t* data, size_t size) { return data ? ngmap::VersionOf(data, size) : 0; }
+
+#ifndef NGMAP_NO_ENCODER
+int ngmap_repack(const uint8_t* data, size_t size, int version, uint8_t** out, size_t* out_size) {
+    if (!data || !out || !out_size || (version != NGMAP_VERSION_ZLIB && version != NGMAP_VERSION_ZSTD))
+        return NGMAP_ERR_ARGS;
+    *out = NULL;
+    *out_size = 0;
+    try {
+        std::vector<uint8_t> payload(10), stream;
+        {
+            ngmap::Inflater in(data, size);
+            in.Read(&payload[0], payload.size());
+            const uint32_t signature = payload[0] | payload[1] << 8 | payload[2] << 16 |
+                                       static_cast<uint32_t>(payload[3]) << 24;
+            const int w = payload[4] | payload[5] << 8, h = payload[6] | payload[7] << 8,
+                      d = payload[8] | payload[9] << 8;
+            if (signature != ngmap::kSignature || !w || !h || !d)
+                throw ngmap::Error(NGMAP_ERR_CORRUPT, "bad header");
+            ngmap::CheckDimensions(w, h, d);
+            in.ReadRest(payload, ngmap::PayloadLimit(w, h, d));
+        }
+        ngmap::Pack(payload, version, stream);
+        *out = ngmap::ToMalloc(&stream[0], stream.size());
+        *out_size = stream.size();
+        return NGMAP_OK;
+    } catch (const ngmap::Error& e) {
+        return ngmap::Fail(e.code);
+    } catch (const std::bad_alloc&) {
+        return NGMAP_ERR_NOMEM;
+    } catch (...) {
+        return NGMAP_ERR_INTERNAL;
+    }
+}
+
+#endif
 
 const char* ngmap_strerror(int err) {
     switch (err) {

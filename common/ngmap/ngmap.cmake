@@ -1,6 +1,6 @@
 # ngmap codec as a static library for the client and server builds
-# (docs/protocol-1.0.md 7.5). Both are C projects, so this enables CXX and
-# defines the target `ngmap`; include() it BEFORE the project's own
+# (docs/protocol-1.0.md 7.5), with the zstd in common/zstd. Both are C
+# projects, so this enables CXX and defines the target `ngmap`; include() it BEFORE the project's own
 # add_compile_options, so the C-only flags (-std=gnu11 on the server) never
 # reach the C++ sources. The test executable (CMakeLists.txt next to this
 # file) keeps compiling the same sources with -Werror and the sanitizers.
@@ -26,6 +26,7 @@ add_library(ngmap STATIC
     ${NGMAP_DIR}/ngmap.cpp
     ${NGMAP_DIR}/vxl.cpp
     ${NGMAP_DIR}/jpge.cpp
+    ${NGMAP_DIR}/../zstd/zstd.c
 )
 set_target_properties(ngmap PROPERTIES
     CXX_STANDARD 11
@@ -35,9 +36,9 @@ set_target_properties(ngmap PROPERTIES
 )
 target_compile_options(ngmap PRIVATE -Wall -Wextra)
 # vendored public domain encoder, kept as upstream wrote it
-set_source_files_properties(${NGMAP_DIR}/jpge.cpp PROPERTIES COMPILE_OPTIONS -w)
+set_source_files_properties(${NGMAP_DIR}/jpge.cpp ${NGMAP_DIR}/../zstd/zstd.c PROPERTIES COMPILE_OPTIONS -w)
 # stb_image's inverse DCT overflows int on a corrupt JPEG: make that wrap
 # instead of undefined, the decoder reads streams from strangers
 set_source_files_properties(${NGMAP_DIR}/ngmap.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
-target_include_directories(ngmap INTERFACE ${NGMAP_DIR}/..)
+target_include_directories(ngmap PUBLIC ${NGMAP_DIR}/..)
 target_link_libraries(ngmap PUBLIC ZLIB::ZLIB)

@@ -34,6 +34,9 @@
    trajectories included, so nothing is negotiated on it
    (docs/protocol-1.0.md 12.1) */
 #define P10_VERSION_MAJOR 1
+/* added to InitiateConnection.mapQuality: this client reads ngmap version 2
+   (docs/protocol-1.0.md 6.2). Without it the server sends version 1 */
+#define P10_MAP_QUALITY_V2 128
 /* revision 1.3: Player Entities carry all three weapon slots filled
    (weapon[2] is the gear, below) */
 #define P10_VERSION_MINOR 3
@@ -181,7 +184,7 @@ typedef struct {
     p10_bytes locale;
     p10_bytes player_name;
     p10_bytes nonce;
-    uint8_t map_quality;
+    uint8_t map_quality; /* 1..100, plus P10_MAP_QUALITY_V2 */
 } p10_initiate_connection;
 
 /* used for both ServerCertificate (3) and ClientCertificate (4) */

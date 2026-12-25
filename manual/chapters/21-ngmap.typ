@@ -33,8 +33,14 @@ say "this colour repeats" or "nobody can see this".
 
 == What the stream is
 
-One ngmap is *one zlib stream* (2-byte header and Adler-32 trailer included,
-not raw deflate). Inflated, little-endian:
+One ngmap is one compressed stream. In *version 2* it is a zstd frame; in
+*version 1*, which older clients read, a zlib stream (2-byte header and
+Adler-32 trailer included, not raw deflate). The first bytes tell them apart
+and what is inside is the same, so `ngmap_repack` turns one into the other
+without loss. Version 2 is smaller (Villages at 1024 x 1024: 3.29 MB against
+4.06 MB) because zstd finds repeats across the whole map where zlib looks
+32 KiB back. The server sends version 2 to a client that says it reads it, and
+version 1 to the others. Decompressed, little-endian:
 
 #fields((
   ("signature", "u32", "0x1145148A — the format's magic."),
@@ -152,10 +158,11 @@ Honesty about the price, since the codec is not free:
 
 == Using it
 
-The C API (#repo("common/ngmap/ngmap.h")) is four functions:
+The C API (#repo("common/ngmap/ngmap.h")) is six functions:
 `ngmap_encode` (VXL bytes to a stream at a quality), `ngmap_decode`
 (stream to VXL bytes), `ngmap_decode_columns` (stream to per-column
-callbacks), and `ngmap_strerror`. For looking at one map without the game,
+callbacks), `ngmap_version` and `ngmap_repack` (between the two versions),
+and `ngmap_strerror`. For looking at one map without the game,
 #repo("common/ngmap/tools/ngmap_cli.c")\'s `ngmap_cli` encodes and decodes
 files with the same code the server and the client run; it reads the header
 of a Voxlap `.vxl`, and `decode <in> <out> voxlap` writes one. In this

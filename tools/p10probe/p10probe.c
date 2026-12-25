@@ -35,6 +35,8 @@
 
 /* InitiateConnection.mapQuality of the next connection: 0 = VXL */
 static uint8_t g_map_quality = 0;
+/* the ngmap version the last join received, 0 for a VXL */
+static int g_map_version = 0;
 
 typedef struct {
     ENetHost* host;
@@ -519,7 +521,9 @@ static void run_join(result_t* res, const char* want_format)
     }
     uint8_t* vxl = NULL;
     size_t   vxl_size = 0;
+    g_map_version     = 0;
     if (strcmp(map_format, "ngmap") == 0) {
+        g_map_version = ngmap_version(stream, total);
         int w = 0, h = 0, dp = 0;
         int err = ngmap_decode(stream, total, &vxl, &vxl_size, &w, &h, &dp);
         if (err != NGMAP_OK) {
@@ -619,8 +623,9 @@ static void run_handshake(result_t* res)
     run_join(res, "vxl");
 }
 
-/* two ngmap joins: the first encodes (or shares an encoding), the second
-   should come from the cache; both must decode to a valid VXL */
+/* two ngmap joins: a client that reads version 1 only, then, once the server
+   had time to repack the map, one that reads version 2; both must decode to a
+   valid VXL and get the version they read */
 static void run_ngmap(result_t* res)
 {
     result_t first, second;
@@ -628,13 +633,17 @@ static void run_ngmap(result_t* res)
     memset(&second, 0, sizeof second);
     g_map_quality = 80;
     run_join(&first, "ngmap");
+    int v1 = g_map_version, v2 = 0;
     if (first.pass) {
+        sleep(3);
+        g_map_quality = P10_MAP_QUALITY_V2 | 100;
         run_join(&second, "ngmap");
+        v2 = g_map_version;
     }
     g_map_quality = 0;
-    res->pass = first.pass && second.pass;
-    set_text(res->expected, sizeof res->expected, "%s (twice, quality 80)", first.expected);
-    set_text(res->observed, sizeof res->observed, "1st: %s || 2nd: %s", first.observed,
+    res->pass = first.pass && second.pass && v1 == NGMAP_VERSION_ZLIB && v2 == NGMAP_VERSION_ZSTD;
+    set_text(res->expected, sizeof res->expected, "%s (quality 80: version 1, then 228: version 2)", first.expected);
+    set_text(res->observed, sizeof res->observed, "1st: version %d, %s || 2nd: version %d, %s", v1, first.observed, v2,
              first.pass ? second.observed : "not run");
 }
 
