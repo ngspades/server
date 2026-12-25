@@ -890,7 +890,7 @@ Decompressed:
 u32  signature = 0x1145148A
 u16  width
 u16  height
-u16  depth          (≤ 64: columns are stored as 64-bit solid masks)
+u16  depth          (≤ 64 on the wire; see "Deeper maps" below)
 u8   quality        (1..100)
 geometry            one entry per column, rows in boustrophedon order:
                     for y in 0..h-1: x goes 0..w-1 on even y, w-1..0 on odd y
@@ -909,6 +909,16 @@ Column entry: a format byte, then the data.
 - **Bitmap** (`format & 1`): bits 1..4 of the format byte say which 16-voxel
   slices are non-empty. Each non-empty slice follows as a `u16` mask, top
   slice first. The encoder picks whichever of the two is shorter.
+
+**Deeper maps** (ours, not in the reference): the codec in `common/ngmap/`
+holds up to 2048×2048×256, the size of a Voxlap (Voxed) map. A column deeper
+than 64 is written as `ceil(depth / 64)` entries in a row, top first, each one
+the entry above for its own 64 voxels (z, and the terminating byte, count from
+the top of that slice; the last slice may be shorter). Everything else is
+unchanged, and a map up to 64 deep gives the same bytes as before. Decoders
+that only know 64 refuse the header, so a server must not send such a stream
+to a 1.0 client. This is for tools: the server and the client still play maps
+64 deep.
 
 Colour section: the map is cut into 8×8×8 cells. Only voxels that can be
 seen (solid with at least one empty neighbour) need a colour, and cells
@@ -941,7 +951,7 @@ reader/writer, `jpge.cpp` (vendored from the reference) and `stb_image.h`
 (vendored, public domain) for the JPEG tiles. Built into the client, the
 server and `tools/p10probe` through `common/ngmap/ngmap.cmake` (a static
 library, C++11, included before the server's C-only flags). The decoder streams the inflate output, rejects maps above
-2048×2048×64 and more than 64M coloured voxels before allocating, and bounds
+2048×2048×256 and more than 64M coloured voxels (128M in a map deeper than 64) before allocating, and bounds
 the JPEG by the number of coloured cells. Details the description above gets
 wrong or leaves out:
 

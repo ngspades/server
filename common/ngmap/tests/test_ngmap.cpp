@@ -83,18 +83,20 @@ static std::vector<uint8_t> Inflate(const std::vector<uint8_t>& in) {
 
 // Visible = solid with an empty neighbour, by the rule the VXL writers
 // (pysnip, OpenSpades GameMap::IsSurface) use: the map edge is not air and
-// the bottom face is never visible. These are the voxels whose colour a
+// the bottom face is never visible. Next to the bottom layer everything counts
+// as solid, a rule of the format: a floor voxel shows its top only. These are the voxels whose colour a
 // player can see, so these are the ones the codec must carry.
-static uint64_t VisibleMask(const Map& m, int x, int y) {
-    uint64_t s = m.Solid(x, y);
-    uint64_t air = ~(s << 1); // voxel above is air; z = 0 counts as exposed
-    uint64_t below = ~(s >> 1) & (m.DepthMask() >> 1);
-    uint64_t v = air | below;
-    if (x > 0) v |= ~m.Solid(x - 1, y);
-    if (x < m.w - 1) v |= ~m.Solid(x + 1, y);
-    if (y > 0) v |= ~m.Solid(x, y - 1);
-    if (y < m.h - 1) v |= ~m.Solid(x, y + 1);
-    return s & v;
+static bool Solid(const Map& m, int x, int y, int z) { return ngmap::TestBit(m.Solid(x, y), z); }
+
+static bool Visible(const Map& m, int x, int y, int z) {
+    if (!Solid(m, x, y, z))
+        return false;
+    if (z == 0 || !Solid(m, x, y, z - 1))
+        return true;
+    if (z == m.d - 1)
+        return false;
+    return !Solid(m, x, y, z + 1) || (x > 0 && !Solid(m, x - 1, y, z)) || (x < m.w - 1 && !Solid(m, x + 1, y, z)) ||
+           (y > 0 && !Solid(m, x, y - 1, z)) || (y < m.h - 1 && !Solid(m, x, y + 1, z));
 }
 
 struct ColorStats {
@@ -118,12 +120,10 @@ static ColorStats CompareColors(const Map& orig, const Map& dec) {
     ColorStats st;
     for (int y = 0; y < orig.h; y++)
         for (int x = 0; x < orig.w; x++) {
-            uint64_t vis = VisibleMask(orig, x, y);
-            uint64_t have = dec.cmask[dec.Index(x, y)];
             for (int z = 0; z < orig.d; z++) {
-                if (!((vis >> z) & 1))
+                if (!Visible(orig, x, y, z))
                     continue;
-                if (!((have >> z) & 1)) {
+                if (!ngmap::TestBit(dec.Colored(x, y), z)) {
                     st.missing++;
                     continue;
                 }
@@ -227,15 +227,12 @@ static void TestMap(const fs::path& path) {
 static std::vector<uint8_t> SyntheticVxl(int W, int H, int D, uint32_t seed) {
     std::mt19937 rng(seed);
     Map m;
-    m.w = W;
-    m.h = H;
-    m.d = D;
-    size_t n = static_cast<size_t>(W) * H;
-    m.solid.assign(n, 0);
-    m.cmask.assign(n, 0);
+    m.Resize(W, H, D);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             int top = 20 + static_cast<int>(10 * std::sin(x * 0.2) + 8 * std::cos(y * 0.15));
+            // the same relief every 64 voxels, plus runs across the edges of
+            // the column's 64-bit words
             uint64_t s = ~0ull << top;
             if ((x / 8 + y / 8) % 3 == 0)
                 s &= ~(0xffull << 40); // a cave layer
@@ -245,8 +242,15 @@ static std::vector<uint8_t> SyntheticVxl(int W, int H, int D, uint32_t seed) {
                 s = 0; // all-air column, like Empty_ocean has
             if (x % 19 == 0 && y % 7 == 0)
                 s = 0xffull << 20; // column ending in air
-            m.solid[m.Index(x, y)] = s & m.DepthMask();
-            m.cmask[m.Index(x, y)] = m.solid[m.Index(x, y)];
+            uint64_t* column = m.Solid(x, y);
+            for (int k = 0; k < m.words; k++)
+                column[k] = (x / 4 + k) % 5 == 4 ? ~0ull : s;
+            if (D == 256)
+                ngmap::SetBit(column, 255); // VXL cannot end such a column in air
+            for (int k = 0; k < m.words; k++) {
+                column[k] &= m.DepthMask(k);
+                m.Colored(x, y)[k] = column[k];
+            }
         }
     m.AllocateColors();
     for (int y = 0; y < H; y++)
@@ -257,7 +261,7 @@ static std::vector<uint8_t> SyntheticVxl(int W, int H, int D, uint32_t seed) {
                 if (region == 0)
                     c = 0x3080c0; // constant
                 else if (region == 1)
-                    c = static_cast<uint32_t>(x * 4) | static_cast<uint32_t>(z * 3) << 8 | 0x400000; // gradients
+                    c = static_cast<uint32_t>(x * 4) | static_cast<uint32_t>((z * 3) & 0xff) << 8 | 0x400000; // gradients
                 else
                     c = rng() & 0xffffff; // noise: lossy/raw tiles
                 m.SetColor(x, y, z, c);
@@ -293,8 +297,109 @@ static void DecodeOne(const uint8_t* p, size_t n, FuzzCount& fc) {
     std::free(out);
 }
 
-static void TestMalformed(const fs::path* realMap) {
-    const int W = 64, H = 64, D = 64;
+// ---- maps deeper than 64 (Voxlap's are 256) ----
+
+struct Rebuilt {
+    Map m;
+    std::vector<std::vector<uint32_t>> colors;
+};
+
+static int RebuiltSize(void* user, int w, int h, int d) {
+    Rebuilt* r = static_cast<Rebuilt*>(user);
+    r->m.Resize(w, h, d);
+    return 0;
+}
+
+static void RebuiltColumn(void* user, int x, int y, const uint64_t* solid, const uint64_t* colored,
+                          const uint32_t* colors) {
+    Rebuilt* r = static_cast<Rebuilt*>(user);
+    size_t n = 0;
+    for (int k = 0; k < r->m.words; k++) {
+        r->m.Solid(x, y)[k] = solid[k];
+        r->m.Colored(x, y)[k] = colored[k];
+        n += static_cast<size_t>(__builtin_popcountll(colored[k]));
+    }
+    r->colors.push_back(std::vector<uint32_t>(colors, colors + n));
+}
+
+static void TestDepth(int W, int H, int D) {
+    std::vector<uint8_t> vxl = SyntheticVxl(W, H, D, 99);
+    Map orig;
+    if (!ParseOk(vxl.data(), vxl.size(), W, H, D, orig)) {
+        CHECK(false, "synthetic %dx%dx%d does not parse", W, H, D);
+        return;
+    }
+    for (int q : {100, 80, 1}) {
+        uint8_t* ng = nullptr;
+        size_t ngSize = 0;
+        int r = ngmap_encode(vxl.data(), vxl.size(), W, H, D, q, &ng, &ngSize);
+        CHECK(r == NGMAP_OK, "%dx%dx%d q%d encode: %s", W, H, D, q, ngmap_strerror(r));
+        if (r != NGMAP_OK)
+            return;
+        uint8_t* out = nullptr;
+        size_t outSize = 0;
+        int w = 0, h = 0, d = 0;
+        r = ngmap_decode(ng, ngSize, &out, &outSize, &w, &h, &d);
+        CHECK(r == NGMAP_OK && w == W && h == H && d == D, "%dx%dx%d q%d decode: %s", W, H, D, q, ngmap_strerror(r));
+        Map dec;
+        const bool parsed = r == NGMAP_OK && ParseOk(out, outSize, w, h, d, dec);
+        std::free(out);
+        CHECK(parsed, "%dx%dx%d q%d: decoded vxl does not parse", W, H, D, q);
+        if (parsed) {
+            int bad = -1;
+            CHECK(SameGeometry(orig, dec, &bad), "%dx%dx%d q%d: geometry differs (word %d)", W, H, D, q, bad);
+            ColorStats st = CompareColors(orig, dec);
+            CHECK(st.missing == 0 && st.compared > 0, "%dx%dx%d q%d: lost colours", W, H, D, q);
+            if (q == 100)
+                CHECK(st.max[0] <= 1 && st.max[1] <= 1 && st.max[2] <= 1, "%dx%dx%d q100: colour error above 1", W, H,
+                      D);
+
+            // the column exit says what the VXL bytes say
+            Rebuilt rb;
+            r = ngmap_decode_columns(ng, ngSize, RebuiltSize, RebuiltColumn, &rb);
+            CHECK(r == NGMAP_OK && rb.m.solid == dec.solid && rb.m.cmask == dec.cmask,
+                  "%dx%dx%d q%d: columns differ from the vxl", W, H, D, q);
+            bool same = rb.colors.size() == dec.coff.size() - 1;
+            for (size_t i = 0; same && i < rb.colors.size(); i++) {
+                same = rb.colors[i].size() == dec.coff[i + 1] - dec.coff[i];
+                for (size_t j = 0; same && j < rb.colors[i].size(); j++) {
+                    const uint32_t c = rb.colors[i][j], v = dec.colors[dec.coff[i] + j];
+                    same = c == (0x7F000000u | (v & 0xffu) << 16 | (v & 0xff00u) | v >> 16);
+                }
+            }
+            CHECK(same, "%dx%dx%d q%d: column colours differ from the vxl", W, H, D, q);
+        }
+        std::free(ng);
+    }
+    std::printf("synthetic %dx%dx%d round trips\n", W, H, D);
+}
+
+// a 256 deep column that ends in air: fine as columns, impossible as VXL
+static void TestAirFloor() {
+    std::vector<uint8_t> p = {0x8a, 0x14, 0x45, 0x11, 1, 0, 1, 0, 0, 1, 100};
+    for (int k = 0; k < 4; k++) {
+        p.push_back(0);
+        p.push_back(64); // 64 voxels of air
+    }
+    for (int i = 0; i < 4; i++)
+        p.push_back(0); // no jpeg
+    for (int i = 0; i < 4; i++)
+        p.push_back(0); // the floor's cell always has a block, here one colour
+    std::vector<uint8_t> s = Deflate(p, 1);
+    uint8_t* out = nullptr;
+    size_t n = 0;
+    int w, h, d;
+    int r = ngmap_decode(s.data(), s.size(), &out, &n, &w, &h, &d);
+    CHECK(r == NGMAP_ERR_CORRUPT && out == nullptr, "256 of air as vxl: %s", ngmap_strerror(r));
+    Rebuilt rb;
+    r = ngmap_decode_columns(s.data(), s.size(), RebuiltSize, RebuiltColumn, &rb);
+    CHECK(r == NGMAP_OK && rb.m.d == 256 && rb.colors.size() == 1 && rb.colors[0].empty(), "256 of air as columns: %s",
+          ngmap_strerror(r));
+}
+
+static void TestMalformed(const fs::path* realMap, int D) {
+    // as many voxels at either depth, so the runs cost the same
+    const int W = D > 64 ? 32 : 64, H = W;
     std::vector<uint8_t> vxl = SyntheticVxl(W, H, D, 1234);
     uint8_t* ng = nullptr;
     size_t ngSize = 0;
@@ -364,11 +469,12 @@ static void TestMalformed(const fs::path* realMap) {
         } cases[] = {
             {header(65535, 65535, 64, 80), NGMAP_ERR_TOO_LARGE},
             {header(4096, 512, 64, 80), NGMAP_ERR_TOO_LARGE},
-            {header(512, 512, 65, 80), NGMAP_ERR_TOO_LARGE},
+            {header(512, 512, 257, 80), NGMAP_ERR_TOO_LARGE},
             {header(0, 512, 64, 80), NGMAP_ERR_CORRUPT},
             {header(512, 512, 64, 0), NGMAP_ERR_CORRUPT},
             {header(512, 512, 64, 101), NGMAP_ERR_CORRUPT},
             {header(2048, 2048, 64, 80), NGMAP_ERR_CORRUPT}, // valid header, no geometry
+            {header(2048, 2048, 256, 80), NGMAP_ERR_CORRUPT},
         };
         for (auto& c : cases) {
             std::vector<uint8_t> s = Deflate(c.p, 1);
@@ -430,6 +536,7 @@ static void TestApi() {
     CHECK(ngmap_encode(&one, 1, 512, 512, 64, 0, &out, &n) == NGMAP_ERR_ARGS, "quality 0");
     CHECK(ngmap_encode(&one, 1, 512, 512, 64, 101, &out, &n) == NGMAP_ERR_ARGS, "quality 101");
     CHECK(ngmap_encode(&one, 1, 4096, 512, 64, 80, &out, &n) == NGMAP_ERR_TOO_LARGE, "too wide");
+    CHECK(ngmap_encode(&one, 1, 512, 512, 257, 80, &out, &n) == NGMAP_ERR_TOO_LARGE, "too deep");
     CHECK(ngmap_encode(&one, 1, 512, 512, 64, 80, &out, &n) == NGMAP_ERR_VXL, "truncated vxl");
     CHECK(ngmap_decode(nullptr, 0, &out, &n, &w, &h, &d) == NGMAP_ERR_ARGS, "null stream");
     CHECK(ngmap_c_api_check() == 0, "C translation unit");
@@ -454,7 +561,12 @@ int main(int argc, char** argv) {
     for (auto& m : maps)
         TestMap(m);
 
-    TestMalformed(maps.empty() ? nullptr : &maps.front());
+    for (int d : {32, 63, 64, 65, 100, 128, 200, 255, 256})
+        TestDepth(70, 50, d);
+    TestAirFloor();
+
+    TestMalformed(maps.empty() ? nullptr : &maps.front(), 64);
+    TestMalformed(nullptr, 256);
 
     if (failures) {
         std::printf("%d check(s) FAILED\n", failures);

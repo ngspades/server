@@ -18,7 +18,11 @@ extern "C" {
 /* Largest accepted map; anything bigger is rejected before allocating. */
 #define NGMAP_MAX_WIDTH 2048
 #define NGMAP_MAX_HEIGHT 2048
-#define NGMAP_MAX_DEPTH 64
+#define NGMAP_MAX_DEPTH 256
+
+/* A column is a bit mask of 64-bit words, voxel z in bit z % 64 of word
+   z / 64: one word up to a depth of 64, four at 256. */
+#define NGMAP_COLUMN_WORDS(depth) (((depth) + 63) / 64)
 
 enum {
     NGMAP_OK = 0,
@@ -42,7 +46,8 @@ int ngmap_encode(const uint8_t* vxl, size_t vxl_size, int width, int height, int
  * Decodes an ngmap stream into VXL bytes (malloc()ed, caller frees) and the
  * map dimensions. Safe on untrusted input: malformed data returns an error.
  * Visible voxels carry the decoded colour; any other voxel VXL needs a colour
- * for gets libvxl's default brown.
+ * for gets libvxl's default brown. VXL's bytes cannot say "air down to z = 255":
+ * a 256 deep stream with such a column is NGMAP_ERR_CORRUPT here.
  */
 int ngmap_decode(const uint8_t* data, size_t size, uint8_t** vxl_out, size_t* vxl_size, int* width,
                  int* height, int* depth);
@@ -53,14 +58,16 @@ int ngmap_decode(const uint8_t* data, size_t size, uint8_t** vxl_out, size_t* vx
  * libvxl's). size(user, w, h, d) is called once, after the whole stream
  * decoded; a nonzero return refuses the map (NGMAP_ERR_ARGS) and no column
  * follows. Then column(user, x, y, solid, colored, colors) for every column
- * in VXL order (y, then x): bit z of solid is voxel z solid, bit z of colored
+ * in VXL order (y, then x), solid and colored being NGMAP_COLUMN_WORDS(d)
+ * words each: bit z of solid is voxel z solid, bit z of colored
  * a solid voxel a VXL file gives a colour (the stored ones and the top and
  * bottom of every solid run, exactly what ngmap_decode writes), colors one
  * per bit of colored from the lowest z, as the VXL bytes hold it read as a
  * little-endian u32 (0x7FRRGGBB, the default brown where none is stored).
  */
 typedef int (*ngmap_size_fn)(void* user, int width, int height, int depth);
-typedef void (*ngmap_column_fn)(void* user, int x, int y, uint64_t solid, uint64_t colored, const uint32_t* colors);
+typedef void (*ngmap_column_fn)(void* user, int x, int y, const uint64_t* solid, const uint64_t* colored,
+                                const uint32_t* colors);
 int ngmap_decode_columns(const uint8_t* data, size_t size, ngmap_size_fn on_size, ngmap_column_fn on_column, void* user);
 
 /* Human readable name of an error code. */

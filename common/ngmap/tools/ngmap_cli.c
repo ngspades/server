@@ -9,10 +9,13 @@
  * who wants to look at one map without the game:
  *
  *   ngmap_cli encode <in.vxl> <out.ngmap> [quality] [w h d]
- *   ngmap_cli decode <in.ngmap> <out.vxl>
+ *   ngmap_cli decode <in.ngmap> <out.vxl> [voxlap]
  *
  * quality is 1..100 (80 by default) and w h d the VXL's size (512 512 64,
- * the Ace of Spades map) for maps whose file does not say. Both halves
+ * the Ace of Spades map) for maps whose file does not say. Voxlap's own files
+ * (Voxed) do: a header with the width, the height and a camera, 256 deep.
+ * Encode reads it when it is there; decode writes one when asked to, with a
+ * camera over the middle of the map (an ngmap holds none). Both halves
  * print the sizes and the time they took. Exit 1 on any failure: bad
  * arguments, a malformed file, or no room for the output.
  */
@@ -33,7 +36,35 @@ static double now_ms(void) {
 
 static void usage(void) {
     fprintf(stderr, "usage: ngmap_cli encode <in.vxl> <out.ngmap> [quality] [w h d]\n"
-                    "       ngmap_cli decode <in.ngmap> <out.vxl>\n");
+                    "       ngmap_cli decode <in.ngmap> <out.vxl> [voxlap]\n");
+}
+
+/* Voxlap's file header, little endian: u32 magic, u32 width, u32 height and
+   four vectors of three doubles, the camera's position, right, down and
+   forward. The columns follow. No Ace of Spades file starts with the magic:
+   as a span it would end (7) before it starts (32). */
+enum { VOXLAP_MAGIC = 0x09072000, VOXLAP_HEADER = 12 + 12 * 8, VOXLAP_DEPTH = 256 };
+
+static uint32_t get_u32(const uint8_t* p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void put_u32(uint8_t* p, uint32_t v) {
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static void voxlap_header(uint8_t* p, int w, int h) {
+    const double camera[12] = {w * 0.5, h * 0.5, 0, 1, 0, 0, 0, 0, 1, 0, -1, 0};
+    put_u32(p, VOXLAP_MAGIC);
+    put_u32(p + 4, (uint32_t)w);
+    put_u32(p + 8, (uint32_t)h);
+    for (int i = 0; i < 12; i++) {
+        uint64_t bits;
+        memcpy(&bits, &camera[i], 8);
+        put_u32(p + 12 + 8 * i, (uint32_t)bits);
+        put_u32(p + 16 + 8 * i, (uint32_t)(bits >> 32));
+    }
 }
 
 /* The whole file at once: a map is a couple of megabytes, and both the
@@ -69,14 +100,17 @@ static uint8_t* read_file(const char* path, size_t* size) {
     return buf;
 }
 
-static int write_file(const char* path, const uint8_t* data, size_t size) {
+/* head (may be empty), then data */
+static int write_file(const char* path, const uint8_t* head, size_t head_size, const uint8_t* data, size_t size) {
     FILE* f = fopen(path, "wb");
     if (!f) {
         fprintf(stderr, "ngmap_cli: %s: cannot create\n", path);
         return 0;
     }
-    size_t wrote = fwrite(data, 1, size, f);
-    int ok = wrote == size && fclose(f) == 0;
+    size_t wrote = head_size ? fwrite(head, 1, head_size, f) : 0;
+    wrote += fwrite(data, 1, size, f);
+    size += head_size;
+    int ok = fclose(f) == 0 && wrote == size;
     if (!ok) {
         fprintf(stderr, "ngmap_cli: %s: wrote %zu of %zu bytes\n", path, wrote, size);
         remove(path);
@@ -115,12 +149,31 @@ static int cmd_encode(int argc, char** argv) {
     uint8_t* vxl = read_file(argv[2], &vxl_size);
     if (!vxl)
         return 1;
+    size_t skip = 0;
+    if (vxl_size >= VOXLAP_HEADER && get_u32(vxl) == VOXLAP_MAGIC) {
+        uint32_t vw = get_u32(vxl + 4), vh = get_u32(vxl + 8);
+        if (vw < 1 || vw > NGMAP_MAX_WIDTH || vh < 1 || vh > NGMAP_MAX_HEIGHT) {
+            fprintf(stderr, "ngmap_cli: %s: a %ux%u map is too large\n", argv[2], (unsigned)vw, (unsigned)vh);
+            free(vxl);
+            return 1;
+        }
+        if (argc == 8 && (w != (int)vw || h != (int)vh || d != VOXLAP_DEPTH)) {
+            fprintf(stderr, "ngmap_cli: %s: its header says %ux%ux%i\n", argv[2], (unsigned)vw, (unsigned)vh,
+                    VOXLAP_DEPTH);
+            free(vxl);
+            return 1;
+        }
+        w = (int)vw;
+        h = (int)vh;
+        d = VOXLAP_DEPTH;
+        skip = VOXLAP_HEADER;
+    }
     printf("ngmap_cli: %s: %zu bytes of VXL, %ix%ix%i, quality %i\n", argv[2], vxl_size, w, h, d, quality);
 
     uint8_t* out = NULL;
     size_t out_size = 0;
     double start = now_ms();
-    int err = ngmap_encode(vxl, vxl_size, w, h, d, quality, &out, &out_size);
+    int err = ngmap_encode(vxl + skip, vxl_size - skip, w, h, d, quality, &out, &out_size);
     double elapsed = now_ms() - start;
     free(vxl);
     if (err != NGMAP_OK) {
@@ -129,7 +182,7 @@ static int cmd_encode(int argc, char** argv) {
         return 1;
     }
 
-    int ok = write_file(argv[3], out, out_size);
+    int ok = write_file(argv[3], NULL, 0, out, out_size);
     if (ok)
         printf("ngmap_cli: %s: %zu bytes (%.1f%% of the VXL) in %.0f ms\n", argv[3], out_size,
                100.0 * (double)out_size / (double)(vxl_size ? vxl_size : 1), elapsed);
@@ -138,7 +191,7 @@ static int cmd_encode(int argc, char** argv) {
 }
 
 static int cmd_decode(int argc, char** argv) {
-    if (argc != 4) {
+    if (argc != 4 && (argc != 5 || strcmp(argv[4], "voxlap") != 0)) {
         usage();
         return 1;
     }
@@ -161,7 +214,18 @@ static int cmd_decode(int argc, char** argv) {
         return 1;
     }
 
-    int ok = write_file(argv[3], vxl, vxl_size);
+    uint8_t header[VOXLAP_HEADER];
+    size_t header_size = 0;
+    if (argc == 5) {
+        if (d != VOXLAP_DEPTH) {
+            fprintf(stderr, "ngmap_cli: %s: %i deep, a Voxlap map is %i\n", argv[2], d, VOXLAP_DEPTH);
+            free(vxl);
+            return 1;
+        }
+        voxlap_header(header, w, h);
+        header_size = sizeof header;
+    }
+    int ok = write_file(argv[3], header, header_size, vxl, vxl_size);
     if (ok)
         printf("ngmap_cli: %s: %ix%ix%i, %zu bytes of VXL in %.0f ms\n", argv[3], w, h, d, vxl_size, elapsed);
     free(vxl);
