@@ -36,5 +36,8 @@ set_target_properties(ngmap PROPERTIES
 target_compile_options(ngmap PRIVATE -Wall -Wextra)
 # vendored public domain encoder, kept as upstream wrote it
 set_source_files_properties(${NGMAP_DIR}/jpge.cpp PROPERTIES COMPILE_OPTIONS -w)
+# stb_image's inverse DCT overflows int on a corrupt JPEG: make that wrap
+# instead of undefined, the decoder reads streams from strangers
+set_source_files_properties(${NGMAP_DIR}/ngmap.cpp PROPERTIES COMPILE_OPTIONS -fwrapv)
 target_include_directories(ngmap INTERFACE ${NGMAP_DIR}/..)
 target_link_libraries(ngmap PUBLIC ZLIB::ZLIB)

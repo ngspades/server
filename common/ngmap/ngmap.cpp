@@ -6,7 +6,8 @@
 //
 // Stream layout (one zlib stream, little endian):
 //   u32 signature, u16 w, u16 h, u16 d, u8 quality,
-//   geometry (one entry per column, snake order), u32 jpegLength, JPEG atlas,
+//   geometry (one entry per column and 64 voxels of depth, snake order),
+//   u32 jpegLength, JPEG atlas,
 //   colour blocks (one per 8x8x8 cell holding flagged voxels).
 //
 // The decoder reads untrusted data, so every read is bounds checked and every
@@ -85,6 +86,18 @@ typedef uint8_t Needs[8][8];
 // ---------------------------------------------------------------------------
 // Which voxels carry a colour. Both directions derive it from geometry only.
 
+// The 10 voxels from z0 - 1 on (z0 a multiple of 8), voxel z0 - 1 in bit 0; 0
+// where the column has none.
+inline unsigned Window(const uint64_t* column, int words, int z0) {
+    if (z0 == 0)
+        return static_cast<unsigned>((column[0] << 1) & 0x3FFu);
+    const int k = (z0 - 1) >> 6, shift = (z0 - 1) & 63;
+    uint64_t v = column[k] >> shift;
+    if (shift > 54 && k + 1 < words)
+        v |= column[k + 1] << (64 - shift);
+    return static_cast<unsigned>(v & 0x3FFu);
+}
+
 // Returns true when at least one voxel of the cell is flagged.
 bool ComputeNeeds(const Map& m, int x0, int y0, int z0, Needs& out) {
     const int d = m.d;
@@ -101,17 +114,18 @@ bool ComputeNeeds(const Map& m, int x0, int y0, int z0, Needs& out) {
             earth = (0xFFFFu << b) & 0xFFFFu;
     }
 
+    const uint64_t earthColumn = earth;
+    const unsigned earthWindow = Window(&earthColumn, 1, z0 < 64 ? z0 : 64);
+
     unsigned win[10][10];
     for (int py = 0; py < 10; py++) {
         for (int px = 0; px < 10; px++) {
             const int xx = x0 + px - 1;
             const int yy = y0 + py - 1;
-            uint64_t col = 0;
+            unsigned col = earthWindow;
             if (xx >= 0 && yy >= 0 && xx < m.w && yy < m.h)
-                col = m.solid[m.Index(xx, yy)];
-            col |= earth;
-            col = (z0 == 0) ? (col << 1) : (col >> (z0 - 1));
-            win[px][py] = static_cast<unsigned>(col & 0x3FFu) | earth;
+                col |= Window(m.Solid(xx, yy), m.words, z0);
+            win[px][py] = col | earth;
         }
     }
 
@@ -132,6 +146,13 @@ bool ComputeNeeds(const Map& m, int x0, int y0, int z0, Needs& out) {
         }
     }
     return any;
+}
+
+// A column is stored as one geometry entry per 64 voxels of depth, from the
+// top. Up to a depth of 64 that is the one entry the format always had.
+inline int SliceDepth(const Map& m, int k) {
+    const int left = m.d - 64 * k;
+    return left < 64 ? left : 64;
 }
 
 // Cells are visited y-major, then x, then depth; odd columns of cells walk the
@@ -322,6 +343,7 @@ private:
 // ---------------------------------------------------------------------------
 // Decoder
 
+// One entry: d (at most 64) voxels of a column.
 void ReadGeometryColumn(Inflater& in, int d, uint64_t& solid) {
     solid = 0;
     const unsigned f = in.U8();
@@ -380,14 +402,7 @@ struct Decoder {
         if (q < 1 || q > 100)
             throw Error(NGMAP_ERR_CORRUPT, "bad quality");
 
-        map.w = static_cast<int>(w);
-        map.h = static_cast<int>(h);
-        map.d = static_cast<int>(d);
-        const size_t cols = static_cast<size_t>(w) * h;
-        map.solid.assign(cols, 0);
-        map.cmask.assign(cols, 0);
-        map.coff.clear();
-        map.colors.clear();
+        map.Resize(static_cast<int>(w), static_cast<int>(h), static_cast<int>(d));
 
         ReadGeometry();
         const uint64_t cells = MarkColoured();
@@ -397,13 +412,15 @@ struct Decoder {
     }
 
     void ReadGeometry() {
-        const uint64_t mask = map.DepthMask();
         for (int y = 0; y < map.h; y++) {
             for (int i = 0; i < map.w; i++) {
                 const int x = (y & 1) ? map.w - 1 - i : i;
-                uint64_t s;
-                ReadGeometryColumn(in, map.d, s);
-                map.solid[map.Index(x, y)] = s & mask;
+                uint64_t* column = map.Solid(x, y);
+                for (int k = 0; k < map.words; k++) {
+                    uint64_t s;
+                    ReadGeometryColumn(in, SliceDepth(map, k), s);
+                    column[k] = s & map.DepthMask(k);
+                }
             }
         }
     }
@@ -421,8 +438,10 @@ struct Decoder {
             const int my = map.h - y0 < 8 ? map.h - y0 : 8;
             for (int cx = 0; cx < mx; cx++) {
                 for (int cy = 0; cy < my; cy++) {
-                    const size_t i = map.Index(x0 + cx, y0 + cy);
-                    map.cmask[i] |= (static_cast<uint64_t>(needs[cx][cy]) << z0) & map.solid[i];
+                    // a cell never straddles two words: z0 is a multiple of 8
+                    const int k = z0 >> 6;
+                    map.Colored(x0 + cx, y0 + cy)[k] |=
+                        (static_cast<uint64_t>(needs[cx][cy]) << (z0 & 63)) & map.Solid(x0 + cx, y0 + cy)[k];
                 }
             }
         });
@@ -716,7 +735,9 @@ struct Encoder {
         for (int y = 0; y < map.h; y++) {
             for (int i = 0; i < map.w; i++) {
                 const int x = (y & 1) ? map.w - 1 - i : i;
-                WriteGeometryColumn(p, map.solid[map.Index(x, y)], map.d);
+                const uint64_t* column = map.Solid(x, y);
+                for (int k = 0; k < map.words; k++)
+                    WriteGeometryColumn(p, column[k], SliceDepth(map, k));
             }
         }
 
@@ -1109,18 +1130,17 @@ int ngmap_decode_columns(const uint8_t* data, size_t size, ngmap_size_fn on_size
             return NGMAP_ERR_ARGS;
         for (int y = 0; y < map.h; y++) {
             for (int x = 0; x < map.w; x++) {
-                const uint64_t solid = map.solid[map.Index(x, y)] & map.DepthMask();
-                const uint64_t colored = (map.cmask[map.Index(x, y)] & solid) | (solid & ~(solid << 1)) |
-                                         (solid & ~(solid >> 1));
-                uint32_t colors[64];
+                uint64_t colored[ngmap::kMaxWords];
+                ngmap::VxlColored(map, x, y, colored);
+                uint32_t colors[NGMAP_MAX_DEPTH];
                 size_t n = 0;
                 for (int z = 0; z < map.d; z++) {
-                    if (!((colored >> z) & 1))
+                    if (!ngmap::TestBit(colored, z))
                         continue;
                     const uint32_t v = map.GetColor(x, y, z);
                     colors[n++] = 0x7F000000u | ((v & 0xFFu) << 16) | (v & 0xFF00u) | ((v >> 16) & 0xFFu);
                 }
-                on_column(user, x, y, solid, colored, colors);
+                on_column(user, x, y, map.Solid(x, y), colored, colors);
             }
         }
         return NGMAP_OK;

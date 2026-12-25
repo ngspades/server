@@ -65,6 +65,10 @@
    (Raindance 648 against 715 KB) and has the colours exactly, and sending
    it costs no CPU (docs/map-memory.md) */
 #define P10_NGMAP_SERVED 100
+
+/* the deepest map sent as ngmap: the codec holds 256, but the clients out
+   there refuse a stream deeper than 64 */
+#define P10_NGMAP_WIRE_DEPTH 64
 /* encodings kept: the stored stream, and one made after its edit log
    overflowed */
 #define P10_NGMAP_CACHE_SLOTS 4
@@ -659,7 +663,7 @@ static void _start_map_transfer(server_t* server, player_t* player)
 
     /* the client's mapQuality is no longer read: every 1.0 join is ngmap at
        the served quality, VXL only for a map ngmap cannot hold */
-    if (map->size_x > NGMAP_MAX_WIDTH || map->size_y > NGMAP_MAX_HEIGHT || map->size_z > NGMAP_MAX_DEPTH) {
+    if (map->size_x > NGMAP_MAX_WIDTH || map->size_y > NGMAP_MAX_HEIGHT || map->size_z > P10_NGMAP_WIRE_DEPTH) {
         if (!_begin_vxl(server, player, "map_too_large_for_ngmap")) {
             _kick(player, "Server out of memory while preparing the map");
         }

@@ -75,8 +75,8 @@ static inline int ngmap_libvxl_size(void* user, int w, int h, int d)
     return 0;
 }
 
-static inline void ngmap_libvxl_column(void* user, int x, int y, uint64_t solid, uint64_t colored,
-                                       const uint32_t* colors)
+static inline void ngmap_libvxl_column(void* user, int x, int y, const uint64_t* solid,
+                                       const uint64_t* colored, const uint32_t* colors)
 {
     struct ngmap_libvxl_build* b   = (struct ngmap_libvxl_build*) user;
     struct libvxl_map*         map = b->map;
@@ -84,18 +84,24 @@ static inline void ngmap_libvxl_column(void* user, int x, int y, uint64_t solid,
         return;
     }
     size_t column = ((size_t) x + (size_t) y * map->width) * map->depth;
-    for (uint64_t left = solid; left; left &= left - 1) {
-        size_t bit = column + (size_t) __builtin_ctzll(left);
-        map->geometry[bit / (sizeof(size_t) * 8)] |= (size_t) 1 << (bit % (sizeof(size_t) * 8));
+    int    words  = NGMAP_COLUMN_WORDS((int) map->depth);
+    for (int k = 0; k < words; k++) {
+        for (uint64_t left = solid[k]; left; left &= left - 1) {
+            size_t bit = column + (size_t) k * 64 + (size_t) __builtin_ctzll(left);
+            map->geometry[bit / (sizeof(size_t) * 8)] |= (size_t) 1 << (bit % (sizeof(size_t) * 8));
+        }
     }
     /* column after column, z upwards: the chunk's list stays sorted by its
        key (y, x, z), as libvxl_create's */
     struct libvxl_chunk* chunk = ngmap_libvxl_chunk(map, (size_t) x, (size_t) y);
     int                  n     = 0;
-    for (uint64_t left = colored; left; left &= left - 1) {
-        if (!ngmap_libvxl_put(chunk, ngmap_libvxl_key((uint32_t) x, (uint32_t) y, (uint32_t) __builtin_ctzll(left)), colors[n++])) {
-            b->failed = 1;
-            return;
+    for (int k = 0; k < words; k++) {
+        for (uint64_t left = colored[k]; left; left &= left - 1) {
+            uint32_t z = (uint32_t) k * 64 + (uint32_t) __builtin_ctzll(left);
+            if (!ngmap_libvxl_put(chunk, ngmap_libvxl_key((uint32_t) x, (uint32_t) y, z), colors[n++])) {
+                b->failed = 1;
+                return;
+            }
         }
     }
 }

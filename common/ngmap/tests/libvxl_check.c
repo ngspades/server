@@ -85,9 +85,10 @@ static int check(const char* path)
     }
     /* written back (common/vxlwrite, a 0.75 join, a VXL transfer, the
        client's F9) and read again: the same solid cells, the same colour in
-       every one of them */
+       every one of them. vxlwrite's columns are one 64-bit word, so a deeper
+       map stops here */
     size_t written = 0;
-    if (!bad) {
+    if (!bad && d <= 64) {
         uint8_t* out = (uint8_t*) malloc(vxlwrite_bound(&b));
         written      = vxlwrite_map(&b, out);
         struct libvxl_map c;

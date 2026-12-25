@@ -16,29 +16,62 @@ namespace ngmap {
 
 static int Popcount(uint64_t v) { return __builtin_popcountll(v); }
 
+// How many bits of the column are set below bit z.
+static uint32_t Rank(const uint64_t* column, int z) {
+    int n = Popcount(column[z >> 6] & ((1ull << (z & 63)) - 1));
+    for (int k = 0; k < z >> 6; k++)
+        n += Popcount(column[k]);
+    return static_cast<uint32_t>(n);
+}
+
 void CheckDimensions(int w, int h, int d) {
     if (w < 1 || h < 1 || d < 1 || w > kMaxWidth || h > kMaxHeight || d > kMaxDepth)
         throw Error(NGMAP_ERR_TOO_LARGE, "map dimensions out of range");
 }
 
+void Map::Resize(int width, int height, int depth) {
+    w = width;
+    h = height;
+    d = depth;
+    words = NGMAP_COLUMN_WORDS(depth);
+    const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h) * static_cast<size_t>(words);
+    solid.assign(n, 0);
+    cmask.assign(n, 0);
+    coff.clear();
+    colors.clear();
+}
+
+void VxlColored(const Map& m, int x, int y, uint64_t out[kMaxWords]) {
+    const uint64_t* s = m.Solid(x, y);
+    const uint64_t* c = m.Colored(x, y);
+    for (int k = 0; k < m.words; k++) {
+        const uint64_t above = (s[k] << 1) | (k > 0 ? s[k - 1] >> 63 : 0);
+        const uint64_t below = (s[k] >> 1) | (k + 1 < m.words ? s[k + 1] << 63 : 0);
+        out[k] = s[k] & (c[k] | ~above | ~below);
+    }
+    if (m.d > 64) {
+        const int z = m.d - 1;
+        if (!TestBit(c, z) && TestBit(s, z - 1))
+            out[z >> 6] &= ~(1ull << (z & 63));
+    }
+}
+
 uint32_t Map::GetColor(int x, int y, int z) const {
     if (x < 0 || y < 0 || z < 0 || x >= w || y >= h || z >= d)
         return kDefaultColor;
-    size_t i = Index(x, y);
-    uint64_t bit = 1ull << z;
-    if (!(cmask[i] & bit))
+    const uint64_t* mask = Colored(x, y);
+    if (!TestBit(mask, z))
         return kDefaultColor;
-    return colors[coff[i] + static_cast<uint32_t>(Popcount(cmask[i] & (bit - 1)))];
+    return colors[coff[Index(x, y)] + Rank(mask, z)];
 }
 
 void Map::SetColor(int x, int y, int z, uint32_t c) {
     if (x < 0 || y < 0 || z < 0 || x >= w || y >= h || z >= d)
         return;
-    size_t i = Index(x, y);
-    uint64_t bit = 1ull << z;
-    if (!(cmask[i] & bit))
+    const uint64_t* mask = Colored(x, y);
+    if (!TestBit(mask, z))
         return;
-    colors[coff[i] + static_cast<uint32_t>(Popcount(cmask[i] & (bit - 1)))] = c & 0xffffffu;
+    colors[coff[Index(x, y)] + Rank(mask, z)] = c & 0xffffffu;
 }
 
 void Map::AllocateColors() {
@@ -47,8 +80,9 @@ void Map::AllocateColors() {
     uint64_t total = 0;
     for (size_t i = 0; i < n; i++) {
         coff[i] = static_cast<uint32_t>(total);
-        total += static_cast<uint64_t>(Popcount(cmask[i]));
-        if (total > kMaxColors)
+        for (size_t k = 0; k < static_cast<size_t>(words); k++)
+            total += static_cast<uint64_t>(Popcount(cmask[i * static_cast<size_t>(words) + k]));
+        if (total > MaxColors())
             throw Error(NGMAP_ERR_TOO_LARGE, "too many coloured voxels");
     }
     coff[n] = static_cast<uint32_t>(total);
@@ -57,23 +91,19 @@ void Map::AllocateColors() {
 
 void ParseVxl(const uint8_t* v, size_t size, int w, int h, int d, Map& m) {
     CheckDimensions(w, h, d);
-    m.w = w;
-    m.h = h;
-    m.d = d;
+    m.Resize(w, h, d);
     size_t ncol = static_cast<size_t>(w) * static_cast<size_t>(h);
-    m.solid.assign(ncol, 0);
-    m.cmask.assign(ncol, 0);
     m.coff.assign(ncol + 1, 0);
-    m.colors.clear();
-    const uint64_t dmask = m.DepthMask();
 
     size_t pos = 0;
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
             size_t ci = m.Index(x, y);
             m.coff[ci] = static_cast<uint32_t>(m.colors.size());
-            uint64_t solid = dmask;
-            uint64_t cmask = 0;
+            uint64_t* solid = m.Solid(x, y);
+            uint64_t* cmask = m.Colored(x, y);
+            for (int k = 0; k < m.words; k++)
+                solid[k] = m.DepthMask(k);
             int z = 0;
             for (;;) {
                 if (size - pos < 4)
@@ -84,7 +114,7 @@ void ParseVxl(const uint8_t* v, size_t size, int w, int h, int d, Map& m) {
                 if (s < z || s > d || e < s - 1 || e >= d)
                     throw Error(NGMAP_ERR_VXL, "vxl span out of range");
                 for (int i = z; i < s; i++)
-                    solid &= ~(1ull << i);
+                    solid[i >> 6] &= ~(1ull << (i & 63));
                 int lenTop = e - s + 1;
                 if ((size - pos - 4) / 4 < static_cast<size_t>(lenTop))
                     throw Error(NGMAP_ERR_VXL, "vxl truncated");
@@ -93,7 +123,7 @@ void ParseVxl(const uint8_t* v, size_t size, int w, int h, int d, Map& m) {
                     // VXL stores B, G, R, A
                     m.colors.push_back(static_cast<uint32_t>(col[2]) | static_cast<uint32_t>(col[1]) << 8 |
                                        static_cast<uint32_t>(col[0]) << 16);
-                    cmask |= 1ull << (s + i);
+                    SetBit(cmask, s + i);
                 }
                 if (n == 0) {
                     pos += 4 * static_cast<size_t>(lenTop + 1);
@@ -112,14 +142,14 @@ void ParseVxl(const uint8_t* v, size_t size, int w, int h, int d, Map& m) {
                 for (int i = 0; i < lenBottom; i++, col += 4) {
                     m.colors.push_back(static_cast<uint32_t>(col[2]) | static_cast<uint32_t>(col[1]) << 8 |
                                        static_cast<uint32_t>(col[0]) << 16);
-                    cmask |= 1ull << (bottomStart + i);
+                    SetBit(cmask, bottomStart + i);
                 }
                 z = a;
             }
-            if (m.colors.size() > kMaxColors)
+            if (m.colors.size() > m.MaxColors())
                 throw Error(NGMAP_ERR_TOO_LARGE, "too many coloured voxels");
-            m.solid[ci] = solid;
-            m.cmask[ci] = cmask & solid;
+            for (int k = 0; k < m.words; k++)
+                cmask[k] &= solid[k];
         }
     }
     m.coff[ncol] = static_cast<uint32_t>(m.colors.size());
@@ -141,12 +171,13 @@ std::vector<uint8_t> WriteVxl(const Map& m) {
     const int d = m.d;
     for (int y = 0; y < m.h; y++) {
         for (int x = 0; x < m.w; x++) {
-            uint64_t s = m.Solid(x, y) & m.DepthMask();
-            uint64_t tops = s & ~(s << 1);
-            uint64_t bottoms = s & ~(s >> 1);
-            uint64_t c = (m.cmask[m.Index(x, y)] & s) | tops | bottoms;
-            auto solid = [&](int z) { return ((s >> z) & 1) != 0; };
-            auto surf = [&](int z) { return z < d && ((c >> z) & 1) != 0; };
+            const uint64_t* s = m.Solid(x, y);
+            uint64_t c[kMaxWords];
+            VxlColored(m, x, y, c);
+            if (d > 255 && !TestBit(s, d - 1))
+                throw Error(NGMAP_ERR_CORRUPT, "a 256 deep column ends in air");
+            auto solid = [&](int z) { return TestBit(s, z); };
+            auto surf = [&](int z) { return z < d && TestBit(c, z); };
 
             int k = 0;
             while (k < d) {

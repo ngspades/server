@@ -38,9 +38,9 @@ not raw deflate). Inflated, little-endian:
 
 #fields((
   ("signature", "u32", "0x1145148A — the format's magic."),
-  ("width, height, depth", "u16 x3", "The map's dimensions. Depth is at most 64, because a column is stored as a 64-bit solid mask; the codec rejects anything above 2048 x 2048 x 64 before allocating."),
+  ("width, height, depth", "u16 x3", "The map's dimensions. The codec rejects anything above 2048 x 2048 x 256 (a Voxlap map) before allocating; protocol 1.0 sends at most 64 of depth."),
   ("quality", "u8", "1 to 100. It budgets colour error only (below); geometry is exact at every quality. This server serves quality 100."),
-  ("geometry", "per column", "One entry per column, in snake (boustrophedon) order: rows alternate direction, which keeps neighbouring columns' entries near each other in the stream."),
+  ("geometry", "per column", "One entry per column (one per 64 voxels of depth, top first, in a deeper map), in snake (boustrophedon) order: rows alternate direction, which keeps neighbouring columns' entries near each other in the stream."),
   ("jpegLength + JPEG", "u32 + bytes", "A JPEG image holding the colour tiles some cells use (below)."),
   ("colour blocks", "to the end", "One block per 8 x 8 x 8 cell that holds a voxel needing a colour, in cell order (odd-x cell columns walk the depth bottom-up)."),
 ))
@@ -100,7 +100,8 @@ voxel costs nothing at all.
 The decoder reads data from servers and downloads it did not make, so every
 read is bounds-checked, inflation is streamed, and allocations are capped
 before they happen: dimensions above the limits, more than 64 million
-coloured voxels, or a JPEG larger than the colour count can explain are
+coloured voxels (128 million in a map deeper than 64), or a JPEG larger than
+the colour count can explain are
 rejected, not accommodated. Malformed input returns an error code
 (`NGMAP_ERR_CORRUPT` and friends, named by `ngmap_strerror`); the test
 suite in #repo("common/ngmap/tests/") round-trips real maps, decodes
@@ -144,10 +145,10 @@ Honesty about the price, since the codec is not free:
   bottom-up and upside-down are all load-bearing for compatibility.
   Protocol documentation says it plainly: do not re-implement ngmap from a
   summary — port or link the codec, and test against real maps.
-- *Hard limits.* Depth at most 64 (a column is a u64 mask), dimensions at
-  most 2048 x 2048, coloured voxels capped at 64 million on decode. The
-  server's 512 and 1024 maps sit well inside all three; a map outside them
-  falls back to VXL on the wire instead.
+- *Hard limits.* At most 2048 x 2048 x 256, the size of a Voxlap (Voxed)
+  map; coloured voxels capped at 64 million, 128 million in a map deeper than
+  64. The depth above 64 is for tools: on the wire it stays at 64, which is
+  all the server and the clients play.
 
 == Using it
 
@@ -156,7 +157,8 @@ The C API (#repo("common/ngmap/ngmap.h")) is four functions:
 (stream to VXL bytes), `ngmap_decode_columns` (stream to per-column
 callbacks), and `ngmap_strerror`. For looking at one map without the game,
 #repo("common/ngmap/tools/ngmap_cli.c")\'s `ngmap_cli` encodes and decodes
-files with the same code the server and the client run. In this
+files with the same code the server and the client run; it reads the header
+of a Voxlap `.vxl`, and `decode <in> <out> voxlap` writes one. In this
 repository the codec's callers are the map load and the ngmap cache in
 #repo("server/Source/Server/Map.c"), the download unpack in
 #repo("server/Source/Server/MapDownload.c"), and the join transfer in
