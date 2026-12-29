@@ -16,7 +16,13 @@
    bitset, a colour only for the cells that touch the air, the only ones a
    VXL file has one for. 6.5 to 9 MiB at 512 and about 32 MiB at 1024,
    where the earlier dense map library, 4 bytes a cell, held 64 and 256 MiB
-   (docs/map-memory.md); is_solid three times faster at 1024.
+   (docs/map-memory.md); is_solid three times faster at 1024. The bitset is
+   width * height * depth bits whatever the size (4 MiB at 512 x 512 x 128,
+   32 MiB at 2048 x 2048 x 64, 64 MiB at 2048 x 2048 x 128, 128 MiB at the
+   codec's 2048 x 2048 x 256): the dense array of 4 bytes a cell would have
+   been 2 and 4 GiB there. Any width and height up to 2048 and any depth up
+   to 256 (NGMAP_MAX_*) is held; a column is ceil(depth / 64) words
+   (map_column_words).
 
    The answers are the ones libmapvxl gave, so a match plays event for
    event the same (tools/bench.py check): a colour is 0xFFRRGGBB, an empty
@@ -50,6 +56,15 @@ static inline void map_store_new_version(map_store_t* map)
 }
 
 #define MAP_STORE_DEFAULT_COLOR 0xFF674028u
+
+/* The bottom two layers are water and bedrock whatever the map's depth: a
+   cell at or below map_water_z is never dug, blown up or built on, and
+   anything that reaches size_z - 1 is in the water. Maps are 1 to 256
+   cells deep (NGMAP_MAX_DEPTH), so nothing may assume the classic 64. */
+static inline int map_water_z(const map_store_t* map)
+{
+    return (int) map->size_z - 2;
+}
 
 static inline int map_inside(const map_store_t* map, int x, int y, int z)
 {
@@ -157,21 +172,67 @@ static inline void map_store_copy(map_store_t* dst, const map_store_t* src)
     }
 }
 
-/* the column's solid cells, bit z for cell z (a map at most 64 deep); 0 off
-   the map. libvxl keeps a column's 64 cells in one word of its bitset */
+/* A column's solid cells are a run of size_z bits of libvxl's bitset, from
+   bit (x + y * size_x) * size_z on, so a column is ceil(size_z / 64) words
+   of 64 bits (bit z of word z / 64 for cell z; the bits past size_z are 0).
+   The classic map, 64 deep, is exactly one word a column; a 256 deep one
+   (NGMAP_MAX_DEPTH) is four. */
+#define MAP_COLUMN_WORDS_MAX 4
+
+static inline int map_column_words_count(const map_store_t* map)
+{
+    return (map->size_z + 63) / 64;
+}
+
+/* up to 64 bits of the bitset from bit `bit` on, the first in bit 0 */
+static inline uint64_t _map_geometry_bits(const struct libvxl_map* v, size_t bit, int n)
+{
+    uint64_t w;
+    if (sizeof(size_t) == 8) {
+        size_t   at = bit >> 6;
+        unsigned sh = (unsigned) (bit & 63);
+        w           = (uint64_t) v->geometry[at] >> sh;
+        if (sh != 0 && (int) sh + n > 64) {
+            w |= (uint64_t) v->geometry[at + 1] << (64 - sh);
+        }
+    } else {
+        w = 0;
+        for (int i = 0; i < n; i++) {
+            size_t b = bit + (size_t) i;
+            w |= (uint64_t) ((v->geometry[b / (sizeof(size_t) * 8)] >> (b % (sizeof(size_t) * 8))) & 1) << i;
+        }
+    }
+    return n >= 64 ? w : (w & (((uint64_t) 1 << n) - 1));
+}
+
+/* the column's solid cells into out (map_column_words_count words); all 0
+   off the map */
+static inline void map_column_words(map_store_t* map, int x, int y, uint64_t* out)
+{
+    int words = map_column_words_count(map);
+    if (x < 0 || y < 0 || x >= map->size_x || y >= map->size_y) {
+        for (int k = 0; k < words; k++) {
+            out[k] = 0;
+        }
+        return;
+    }
+    size_t first = ((size_t) x + (size_t) y * map->size_x) * map->size_z;
+    for (int k = 0; k < words; k++) {
+        int n  = map->size_z - 64 * k;
+        out[k] = _map_geometry_bits(&map->vxl, first + (size_t) k * 64, n > 64 ? 64 : n);
+    }
+}
+
+/* the column's solid cells below z 64 (bit z for cell z): all of them on
+   the classic map; a deeper map's other words are map_column_words's. 0 off
+   the map. */
 static inline uint64_t map_column(map_store_t* map, int x, int y)
 {
     if (x < 0 || y < 0 || x >= map->size_x || y >= map->size_y) {
         return 0;
     }
-    if (map->size_z == 64 && sizeof(size_t) == 8) {
-        return (uint64_t) map->vxl.geometry[(size_t) x + (size_t) y * map->size_x];
-    }
-    uint64_t w = 0;
-    for (int z = 0; z < map->size_z && z < 64; z++) {
-        w |= (uint64_t) libvxl_map_issolid(&map->vxl, x, y, z) << z;
-    }
-    return w;
+    int n = map->size_z > 64 ? 64 : map->size_z;
+    return _map_geometry_bits(&map->vxl, ((size_t) x + (size_t) y * map->size_x) * map->size_z, n);
 }
 
 static inline int map_solid(map_store_t* map, int x, int y, int z)
@@ -185,8 +246,18 @@ static inline int map_solid(map_store_t* map, int x, int y, int z)
 /* the column's smallest solid z (its top surface), 0 when it has none */
 static inline int map_top(map_store_t* map, int x, int y)
 {
-    uint64_t column = map_column(map, x, y);
-    return column ? __builtin_ctzll(column) : 0;
+    if (x < 0 || y < 0 || x >= map->size_x || y >= map->size_y) {
+        return 0;
+    }
+    size_t first = ((size_t) x + (size_t) y * map->size_x) * map->size_z;
+    for (int z0 = 0; z0 < map->size_z; z0 += 64) {
+        int      n = map->size_z - z0;
+        uint64_t w = _map_geometry_bits(&map->vxl, first + (size_t) z0, n > 64 ? 64 : n);
+        if (w) {
+            return z0 + __builtin_ctzll(w);
+        }
+    }
+    return 0;
 }
 
 static inline uint32_t map_color(map_store_t* map, int x, int y, int z)
@@ -225,7 +296,9 @@ static inline void map_store_shape(map_store_t* map, char hex_out[65])
     maphash_sha256_init(&ctx);
     for (int y = 0; y < map->size_y; y++) {
         for (int x = 0; x < map->size_x; x++) {
-            maphash_column(&ctx, map_column(map, x, y));
+            uint64_t words[MAP_COLUMN_WORDS_MAX];
+            map_column_words(map, x, y, words);
+            maphash_column_words(&ctx, words, map_column_words_count(map));
         }
     }
     maphash_hex(&ctx, hex_out);

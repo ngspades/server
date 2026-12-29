@@ -1559,12 +1559,12 @@ static int api_color(lua_State* L)
 }
 
 /* the checks a plugin's edit passes, the same a player's build or dig
-   meets: inside the map, above the water layers (62 and 63), a cell the
+   meets: inside the map, above the map's two water layers, a cell the
    mode and the map let change; NULL when it may, else why not */
 static const char* _cell_refused(plugin_t* P, lua_Integer x, lua_Integer y, lua_Integer z)
 {
     map_store_t* map = &pl_server->s_map.map;
-    if (x < 0 || y < 0 || z < 0 || x >= map->size_x || y >= map->size_y || z >= 62) {
+    if (x < 0 || y < 0 || z < 0 || x >= map->size_x || y >= map->size_y || z >= map_water_z(map)) {
         return "outside";
     }
     if (!gamemode_cell_editable(pl_server, (int) x, (int) y, (int) z)) {
@@ -1618,7 +1618,7 @@ static int api_clear_block(lua_State* L)
         vector3i_t  position = {(int) x, (int) y, (int) z};
         vector3i_t* neigh    = get_neighbours(position);
         for (int i = 0; i < 6; ++i) {
-            if (neigh[i].z < 62) {
+            if (neigh[i].z < map_water_z(&pl_server->s_map.map)) {
                 check_node(pl_server, neigh[i]);
             }
         }

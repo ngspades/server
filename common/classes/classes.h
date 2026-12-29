@@ -335,7 +335,7 @@ static const char* const game_class_perks[5] = {"none", "sentry", "landmine", "d
    starts with), blocks_max 0..65535 (what the wallet holds), melee 0..500
    (the swing's damage), gear_count 0..255, dig 1 or 3, block_damage 0..100,
    swing 0.05..2 s, dig_delay 0.2..3 s, sprint 0..3 (0 keeps the walk speed),
-   water_friction 1..30, headshot 0.1..4, fall_min/fall_max 0..63 (the fall's
+   water_friction 1..30, headshot 0.1..4, fall_min/fall_max 0..255 (the fall's
    distance in blocks; fall_min == fall_max keeps: from fall_min on the full
    damage), fall_dmg 1..200, fall_water 0..1, a title of 31 bytes and a line
    of 95; weapon rifle|smg|shotgun|rocket|revolver, secondary the same or
@@ -418,7 +418,7 @@ static inline int game_class_set(struct game_class_info* c, const char* key, con
 			low  = 0.1f;
 			high = 4.0f;
 		} else if(!strcmp(key, "fall_min") || !strcmp(key, "fall_max")) {
-			high = 63.0f;
+			high = 255.0f;
 		} else if(!strcmp(key, "fall_dmg")) {
 			low  = 1.0f;
 			high = 200.0f;

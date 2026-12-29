@@ -107,7 +107,7 @@ static int _mg_ray_block(server_t* server, vector3f_t o, p10_vec3 d, float range
    map's protected cells, the water layer) */
 static void _mg_hit_block(server_t* server, player_t* gunner, int x, int y, int z)
 {
-    if (z >= 62 || (gamemode_player_rules(server, gunner) & GM_RULE_NO_DESTROY) ||
+    if (z >= map_water_z(&server->s_map.map) || (gamemode_player_rules(server, gunner) & GM_RULE_NO_DESTROY) ||
         map_meta_cell_protected(server, x, y, z) || !gamemode_cell_editable(server, x, y, z))
     {
         return;
@@ -127,7 +127,7 @@ static void _mg_hit_block(server_t* server, player_t* gunner, int x, int y, int 
     map_set_air(&server->s_map.map, x, y, z);
     proto10_world_cell(server, x, y, z, P10_WORLD_CAUSE_PLAYER);
     for (int i = 0; i < 6; ++i) {
-        if (neigh[i].z < 62) {
+        if (neigh[i].z < map_water_z(&server->s_map.map)) {
             check_node(server, neigh[i]);
         }
     }

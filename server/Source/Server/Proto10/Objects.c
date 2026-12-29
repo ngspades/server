@@ -656,7 +656,7 @@ void proto10_objects_grenade(server_t* server, player_t* thrower, vector3f_t g)
         /* the same falloff as a grenade on a player (get_grenade_damage) */
         float cx = o->base.x, cy = o->base.y, cz = o->base.z - o->height * 0.5f;
         float dx = fabsf(cx - g.x), dy = fabsf(cy - g.y), dz = fabsf(cz - g.z);
-        if (dx >= 16 || dy >= 16 || dz >= 16 || g.z >= 62) {
+        if (dx >= 16 || dy >= 16 || dz >= 16 || g.z >= (float) map_water_z(&server->s_map.map)) {
             continue;
         }
         if (!physics_can_see(server, cx, cy, cz, g.x, g.y, g.z)) {

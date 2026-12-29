@@ -1715,7 +1715,7 @@ static void _ctf_base_snapshot(server_t* server)
             for (int j = 0; j < 2 * BASE_R + 1; j++) {
                 for (int k = 0; k < BASE_NZ; k++) {
                     int x = ctf_base[t].x0 + i, y = ctf_base[t].y0 + j, z = ctf_base[t].z0 + k;
-                    uint8_t in = x >= 0 && y >= 0 && z >= 0 && x < map->size_x && y < map->size_y && z < 62;
+                    uint8_t in = x >= 0 && y >= 0 && z >= 0 && x < map->size_x && y < map->size_y && z < map_water_z(map);
                     ctf_base[t].solid[i][j][k] = in && map_solid(map, x, y, z);
                     ctf_base[t].color[i][j][k] = ctf_base[t].solid[i][j][k] ? map_color(map, x, y, z) : 0;
                 }
@@ -1739,7 +1739,7 @@ static int _ctf_repair_stand(map_store_t* map, int hx, int hy, int hz, int* sx, 
             }
             for (int f = hz - 1; f <= hz + 4; f++) {
                 int x = hx + dx, y = hy + dy;
-                if (!_ctf_standable(map, x, y, f) || f >= 62) {
+                if (!_ctf_standable(map, x, y, f) || f >= map_water_z(map)) {
                     continue;
                 }
                 float ex = x + 0.5f - (hx + 0.5f), ey = y + 0.5f - (hy + 0.5f), ez = (f - 2.0f) - (hz + 0.5f);

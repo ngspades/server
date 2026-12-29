@@ -1078,7 +1078,7 @@ static int _bot_nade_flight(server_t* server, player_t* bot, vector3f_t dir, vec
         physics_move_grenade(server, &g, &server->physics);
         float dx = g.position.x - at.x, dy = g.position.y - at.y, dz = g.position.z - at.z;
         float d2 = dx * dx + dy * dy + dz * dz;
-        if (d2 < bd2 && g.position.z < 62.0f) {
+        if (d2 < bd2 && g.position.z < (float) map_water_z(&server->s_map.map)) {
             bd2 = d2;
             bt  = t;
             bp  = g.position;

@@ -289,9 +289,9 @@ void rockets_tick(server_t* server)
             vector3f_t prev = r->pos;
             vector3f_t next = {prev.x + r->dir.x * s, prev.y + r->dir.y * s, prev.z + r->dir.z * s};
             left -= s;
-            if (next.x < 0 || next.y < 0 || next.x >= map->size_x || next.y >= map->size_y || next.z >= 63.0f) {
+            if (next.x < 0 || next.y < 0 || next.x >= map->size_x || next.y >= map->size_y || next.z >= (float) (map->size_z - 1)) {
                 /* off the map's sides or into the sea: a blast where it left */
-                _explode(server, r, prev, next.z >= 63.0f ? "water" : "edge", -1);
+                _explode(server, r, prev, next.z >= (float) (map->size_z - 1) ? "water" : "edge", -1);
                 done = 1;
                 break;
             }

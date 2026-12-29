@@ -24,8 +24,6 @@
 #include <uthash/uthash.h>
 #include <uthash/utlist.h>
 
-/* terrain at or beyond this z (the water/bedrock layer) is never hurt or dug */
-#define BLAST_FLOOR_Z 62
 /* an explosion only hurts players inside this box on every axis */
 #define BLAST_REACH 16.0f
 #define KILL_REASON_GRENADE 3
@@ -82,7 +80,7 @@ uint8_t explosion_damage_at(server_t* server, player_t* damaged_player, vector3f
     if (!_in_blast_box(damaged_player, at, off)) {
         return 0;
     }
-    if (at.z >= BLAST_FLOOR_Z) {
+    if (at.z >= map_water_z(&server->s_map.map)) {
         return 0;
     }
     const vector3f_t* body = &damaged_player->movement.position;
@@ -146,7 +144,7 @@ static long retail_damage(server_t* server, player_t* victim, vector3f_t at, flo
     float d2    = gx * gx + gy * gy + gz * gz;
     float r2    = radius * radius;
 
-    if (at.z >= BLAST_FLOOR_Z || d2 >= r2) {
+    if (at.z >= map_water_z(&server->s_map.map) || d2 >= r2) {
         return 0;
     }
 
@@ -193,7 +191,7 @@ static int _carve_cube(server_t* server, map_store_t* map, int cx, int cy, int c
     for (int x = cx - half; x <= cx + half; x++) {
         for (int y = cy - half; y <= cy + half; y++) {
             for (int z = cz - half; z <= cz + half; z++) {
-                int diggable = z >= 0 && z < BLAST_FLOOR_Z && map_inside(map, x, y, z) && map_solid(map, x, y, z)
+                int diggable = z >= 0 && z < map_water_z(&server->s_map.map) && map_inside(map, x, y, z) && map_solid(map, x, y, z)
                             && gamemode_cell_editable(server, x, y, z);
                 if (!diggable) {
                     continue;
@@ -215,7 +213,7 @@ static void _check_skin(server_t* server, map_store_t* map, int cx, int cy, int 
         for (int y = cy - half; y <= cy + half; y++) {
             for (int z = cz - half; z <= cz + half; z++) {
                 int interior = abs(x - cx) < half && abs(y - cy) < half && abs(z - cz) < half;
-                if (interior || z < 0 || z >= BLAST_FLOOR_Z || !map_inside(map, x, y, z)) {
+                if (interior || z < 0 || z >= map_water_z(&server->s_map.map) || !map_inside(map, x, y, z)) {
                     continue;
                 }
                 check_node(server, (vector3i_t){x, y, z});
@@ -347,7 +345,7 @@ static void grenade_terrain(server_t* server, vector3f_t pos, int may_dig)
     int          z_hi  = (int) (pos.z + 1);
 
     for (int z = (int) (pos.z - 1); z <= z_hi; z++) {
-        if (z >= BLAST_FLOOR_Z) {
+        if (z >= map_water_z(&server->s_map.map)) {
             continue;
         }
         if (may_dig && z >= 0 && z < map->size_z) {

@@ -28,8 +28,6 @@
 #include <Util/Nanos.h>
 #include <string.h>
 
-/* cells at or below this z are never diggable (water plane and bedrock) */
-#define DIG_FLOOR_Z 62
 /* hits of one multi-hit shot all arrive within this window */
 #define GUN_SHOT_WINDOW (NANO_IN_MILLI * 100)
 
@@ -40,7 +38,7 @@ static void check_around(server_t* server, int x, int y, int z)
     vector3i_t around[6];
     memcpy(around, get_neighbours(here), sizeof around);
     for (int i = 0; i < 6; i++) {
-        if (around[i].z < DIG_FLOOR_Z) {
+        if (around[i].z < map_water_z(&server->s_map.map)) {
             check_node(server, around[i]);
         }
     }
@@ -169,7 +167,7 @@ static void destroy_one(server_t* server, player_t* player, vector3i_t cell, uin
         evt_log(player, "block", "action=destroy accepted=0 why=map-protected cell=%d,%d,%d", X, Y, Z);
         return;
     }
-    if (Z >= DIG_FLOOR_Z || !gamemode_cell_editable(server, X, Y, Z)) {
+    if (Z >= map_water_z(&server->s_map.map) || !gamemode_cell_editable(server, X, Y, Z)) {
         return;
     }
 
@@ -258,7 +256,7 @@ static void destroy_three(server_t* server, player_t* player, vector3i_t cell, u
     }
 
     for (uint32_t z = Z - 1; z <= Z + 1; z++) {
-        if (z >= DIG_FLOOR_Z) { /* Z == 0 wraps to a huge value and lands here too */
+        if (z >= (uint32_t) map_water_z(&server->s_map.map)) { /* Z == 0 wraps to a huge value and lands here too */
             continue;
         }
         int was_solid = map_solid(map, (int) X, (int) Y, (int) z);

@@ -281,7 +281,7 @@ static int _ptb_sites_from(server_t* server, toml_table_t* t)
         }
         site.x      = _ptb_num(s, "x", -1.0f, 0.0f, 4096.0f);
         site.y      = _ptb_num(s, "y", -1.0f, 0.0f, 4096.0f);
-        site.z      = (int) _ptb_num(s, "z", -1.0f, 0.0f, 63.0f);
+        site.z      = (int) _ptb_num(s, "z", -1.0f, 0.0f, 255.0f);
         site.radius = _ptb_num(s, "radius", 8.0f, 2.0f, 40.0f);
         map_store_t* map = &server->s_map.map;
         if (site.x < 0.0f || site.y < 0.0f || site.x >= map->size_x || site.y >= map->size_y) {
@@ -505,7 +505,7 @@ static void _ptb_crater(server_t* server, vector3f_t at)
         for (int y = cy - PTB_CRATER_R; y <= cy + PTB_CRATER_R; y++) {
             for (int x = cx - PTB_CRATER_R; x <= cx + PTB_CRATER_R; x++) {
                 int ddx = x - cx, ddy = y - cy, ddz = z - cz;
-                if (ddx * ddx + ddy * ddy + ddz * ddz > PTB_CRATER_R * PTB_CRATER_R || z < 0 || z >= 62 ||
+                if (ddx * ddx + ddy * ddy + ddz * ddz > PTB_CRATER_R * PTB_CRATER_R || z < 0 || z >= map_water_z(map) ||
                     x < 0 || y < 0 || x >= map->size_x || y >= map->size_y || !map_solid(map, x, y, z) ||
                     arena_kit_gate_cell(x, y, z) || ptb.crater_count >= PTB_CRATER_MAX)
                 {
