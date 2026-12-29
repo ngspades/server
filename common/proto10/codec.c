@@ -213,8 +213,12 @@ uint32_t p10_read_count(p10_reader* r)
 
 /* revision 1.2's Player trajectory (docs/protocol-1.0.md 12.7): x and y in
    1/64 of a block from 0 (u16, to 1024), z from -512 (i16), the velocity in
-   1/1024 (i16, to +-32), pitch and yaw in i16 over their ranges. */
+   1/1024 (i16, to +-32), pitch and yaw in i16 over their ranges. Revision
+   1.4's wide form has x and y in 24 bits (to 262144: the codec's 2048 wide
+   maps with room to spare). */
 #define COMPACT_POS 64.0f
+#define COMPACT_XY_NARROW 65535.0f
+#define COMPACT_XY_WIDE 16777215.0f
 #define COMPACT_VEL 1024.0f
 #define COMPACT_PITCH (32767.0f / 1.5707964f)
 #define COMPACT_YAW (32767.0f / 3.1415927f)
@@ -225,22 +229,42 @@ static int fits(float v, float scale, float lo, float hi)
     return q >= lo && q <= hi; /* false for a NaN too */
 }
 
-static int compact_fits(const p10_trajectory* t)
+static int compact_fits(const p10_trajectory* t, float xy_max)
 {
     const p10_vec3 *o = &t->origin, *v = &t->velocity, *e = &t->euler;
-    return fits(o->x, COMPACT_POS, 0.0f, 65535.0f) && fits(o->y, COMPACT_POS, 0.0f, 65535.0f) &&
+    return fits(o->x, COMPACT_POS, 0.0f, xy_max) && fits(o->y, COMPACT_POS, 0.0f, xy_max) &&
         fits(o->z, COMPACT_POS, -32768.0f, 32767.0f) && fits(v->x, COMPACT_VEL, -32767.0f, 32767.0f) &&
         fits(v->y, COMPACT_VEL, -32767.0f, 32767.0f) && fits(v->z, COMPACT_VEL, -32767.0f, 32767.0f) &&
         fits(e->x, COMPACT_PITCH, -32767.0f, 32767.0f) && fits(e->z, COMPACT_YAW, -32767.0f, 32767.0f) &&
         e->y == 0.0f;
 }
 
+static void put_u24(p10_writer* w, uint32_t v)
+{
+    p10_write_u16(w, (uint16_t) v);
+    p10_write_u8(w, (uint8_t) (v >> 16));
+}
+
+static uint32_t read_u24(p10_reader* r)
+{
+    uint32_t lo = p10_read_u16(r);
+    return lo | ((uint32_t) p10_read_u8(r) << 16);
+}
+
 static void put_trajectory(p10_writer* w, const p10_trajectory* t)
 {
-    if (t->type == P10_TRAJ_PLAYER_COMPACT && compact_fits(t)) {
-        p10_write_u8(w, (uint8_t) (P10_TRAJ_PLAYER_COMPACT | (t->has_parent ? 0x80 : 0)));
-        p10_write_u16(w, (uint16_t) lroundf(t->origin.x * COMPACT_POS));
-        p10_write_u16(w, (uint16_t) lroundf(t->origin.y * COMPACT_POS));
+    int narrow = t->type == P10_TRAJ_PLAYER_COMPACT && compact_fits(t, COMPACT_XY_NARROW);
+    int wide   = !narrow && t->type == P10_TRAJ_PLAYER_COMPACT && compact_fits(t, COMPACT_XY_WIDE);
+    if (narrow || wide) {
+        uint8_t type = narrow ? P10_TRAJ_PLAYER_COMPACT : P10_TRAJ_PLAYER_COMPACT_WIDE;
+        p10_write_u8(w, (uint8_t) (type | (t->has_parent ? 0x80 : 0)));
+        if (narrow) {
+            p10_write_u16(w, (uint16_t) lroundf(t->origin.x * COMPACT_POS));
+            p10_write_u16(w, (uint16_t) lroundf(t->origin.y * COMPACT_POS));
+        } else {
+            put_u24(w, (uint32_t) lroundf(t->origin.x * COMPACT_POS));
+            put_u24(w, (uint32_t) lroundf(t->origin.y * COMPACT_POS));
+        }
         /* z rounds up (map z grows down), never into the ground: a body
            standing 0.001 over a block's top read back exactly on it, and the
            client's step-up took the floor for a step, lifted the body a block
@@ -281,10 +305,11 @@ static void read_trajectory(p10_reader* r, p10_trajectory* t)
         r->error = 1;
         return;
     }
-    if (t->type == P10_TRAJ_PLAYER_COMPACT) {
+    if (t->type == P10_TRAJ_PLAYER_COMPACT || t->type == P10_TRAJ_PLAYER_COMPACT_WIDE) {
+        int wide      = t->type == P10_TRAJ_PLAYER_COMPACT_WIDE;
         t->type       = P10_TRAJ_PLAYER;
-        t->origin.x   = p10_read_u16(r) / COMPACT_POS;
-        t->origin.y   = p10_read_u16(r) / COMPACT_POS;
+        t->origin.x   = (float) (wide ? read_u24(r) : p10_read_u16(r)) / COMPACT_POS;
+        t->origin.y   = (float) (wide ? read_u24(r) : p10_read_u16(r)) / COMPACT_POS;
         t->origin.z   = (int16_t) p10_read_u16(r) / COMPACT_POS;
         t->velocity.x = (int16_t) p10_read_u16(r) / COMPACT_VEL;
         t->velocity.y = (int16_t) p10_read_u16(r) / COMPACT_VEL;

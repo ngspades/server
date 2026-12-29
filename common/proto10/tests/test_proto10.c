@@ -1725,15 +1725,39 @@ static void test_compact(void)
     CHECK(p10_next_entity_item(&r, &back) && p10_at_end(&r));
     CHECK(back.trajectory.origin.z + 2.25f < 49.0f && back.trajectory.origin.z > 46.749f - 1.0f / 64);
 
-    /* off the compact range (a map past 1024): the floats, exactly */
-    it.trajectory.origin.x = 1500.25f;
+    /* past 1024 (a map up to 2048 wide): the wide form, 19 bytes, within the
+       same 1/64 step */
+    it.trajectory.origin   = (p10_vec3) {1500.25f, 2047.5f, 130.3f};
+    w                      = new_writer();
+    p10_start_entity_update(&w, 0);
+    p10_put_entity_item(&w, &it);
+    CHECK(w.size + 18 == full);
+    CHECK(p10_begin_entity_update(&r, buf, w.size, &forced));
+    CHECK(p10_next_entity_item(&r, &back) && p10_at_end(&r));
+    CHECK(back.trajectory.type == P10_TRAJ_PLAYER && fabsf(back.trajectory.origin.x - 1500.25f) <= 0.5f / 64 &&
+          fabsf(back.trajectory.origin.y - 2047.5f) <= 0.5f / 64 && back.trajectory.origin.z <= 130.3f &&
+          back.trajectory.origin.z > 130.3f - 1.0f / 64 && fabsf(back.trajectory.velocity.z - 1.9f) <= 0.5f / 1024);
+    /* with a parent the id follows the 24 bit fields */
+    it.trajectory.has_parent = 1;
+    it.trajectory.parent     = 77;
+    w                        = new_writer();
+    p10_start_entity_update(&w, 0);
+    p10_put_entity_item(&w, &it);
+    CHECK(p10_begin_entity_update(&r, buf, w.size, &forced));
+    CHECK(p10_next_entity_item(&r, &back) && p10_at_end(&r));
+    CHECK(back.trajectory.has_parent && back.trajectory.parent == 77 &&
+          fabsf(back.trajectory.origin.y - 2047.5f) <= 0.5f / 64);
+    it.trajectory.has_parent = 0;
+
+    /* off even the wide range: the floats, exactly */
+    it.trajectory.origin.x = 300000.25f;
     w                      = new_writer();
     p10_start_entity_update(&w, 0);
     p10_put_entity_item(&w, &it);
     CHECK(w.size == full);
     CHECK(p10_begin_entity_update(&r, buf, w.size, &forced));
     CHECK(p10_next_entity_item(&r, &back) && p10_at_end(&r));
-    CHECK(back.trajectory.type == P10_TRAJ_PLAYER && back.trajectory.origin.x == 1500.25f &&
+    CHECK(back.trajectory.type == P10_TRAJ_PLAYER && back.trajectory.origin.x == 300000.25f &&
           back.trajectory.velocity.z == 1.9f);
 }
 
