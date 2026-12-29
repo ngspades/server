@@ -185,7 +185,7 @@ void drills_tick(server_t* server)
                 why = "edge";
                 break;
             }
-            if (next.z >= 62.0f) {
+            if (next.z >= (float) map_water_z(map)) {
                 why = "water"; /* nothing digs the water's level */
                 break;
             }

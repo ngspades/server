@@ -43,9 +43,10 @@
 /* and where the feet land on the step after a climb */
 #define GAME_BOX_CLIMB_LAND  (-1.35f)
 
-/* a body deeper than the map's water layer is wading (z of the water, the
-   map's last layer) */
-#define GAME_WADE_Z 61.0f
+/* a body deeper than the map's water layer is wading: 3 cells above the
+   map's bottom (z 61 on the classic 64 deep map, 125 on a 128 deep one) */
+#define GAME_WADE_Z_OF(size_z) ((float) (size_z) - 3.0f)
+#define GAME_WADE_Z            GAME_WADE_Z_OF(64)
 
 /* On protocol 1.0 a sprinting player climbs a one block step on every
    device, as the phone's always did: a step stopped the run. A device that

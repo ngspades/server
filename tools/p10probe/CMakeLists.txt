@@ -25,6 +25,7 @@ if(NOT TARGET enet)
     add_library(enet ALIAS enet6)
 endif()
 find_package(ZLIB REQUIRED)
+find_package(Threads REQUIRED)
 # the ngmap scenario decodes the map with the shared codec (C++)
 include("${P10PROBE_COMMON_DIR}/ngmap/ngmap.cmake")
 
@@ -34,4 +35,4 @@ add_executable(p10probe
     "${P10PROBE_COMMON_DIR}/proto10/codec.c")
 target_include_directories(p10probe PRIVATE "${P10PROBE_COMMON_DIR}/enet-compat" "${P10PROBE_COMMON_DIR}")
 target_compile_options(p10probe PRIVATE -Wall -Wextra -Werror -Wpedantic)
-target_link_libraries(p10probe PRIVATE enet ZLIB::ZLIB ngmap)
+target_link_libraries(p10probe PRIVATE enet ZLIB::ZLIB ngmap Threads::Threads)

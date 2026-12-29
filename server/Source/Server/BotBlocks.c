@@ -127,7 +127,7 @@ static struct
 
 static uint32_t _bot_built_key(int x, int y, int z)
 {
-    return ((uint32_t) x & 0x7FF) | ((uint32_t) y & 0x7FF) << 11 | ((uint32_t) z & 0x3F) << 22 | 1u << 31;
+    return ((uint32_t) x & 0x7FF) | ((uint32_t) y & 0x7FF) << 11 | ((uint32_t) z & 0xFF) << 22 | 1u << 31;
 }
 
 void bots_on_build(server_t* server, player_t* builder, int x, int y, int z)

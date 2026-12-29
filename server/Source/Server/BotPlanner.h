@@ -9,9 +9,9 @@
  * to ~60 ms with 20 bots on 2Fort, a stall every client felt, and it would
  * only grow with big maps and 128 players.
  *
- * The thread never touches the server's map (64 MB of colours on a 512 map,
- * changed by every dig): it reads its own copy, one 64 bit word per column
- * (bit z = solid, the 64 cells of a column), 2 MB on a 512 map, kept up to
+ * The thread never touches the server's map (changed by every dig): it
+ * reads its own copy, ceil(depth / 64) 64 bit words per column (bit z =
+ * solid), 2 MB on a 512 map 64 deep, 64 MiB on 2048 by 2048 by 128, kept up to
  * date by planner_cell() from proto10_world_cell (every map change already
  * goes through it) and refreshed column by column as a safety net. Reads and
  * writes of a word are atomic, so a search sees each column before or after
@@ -23,9 +23,11 @@
  * finished plan (Bots.c) and bans a protected cell for the next one.
  *
  * Requests and results are per bot (one outstanding request each, a newer
- * one replaces it); the main thread polls with the ticket it got. Maps
- * that are not 64 cells deep are not supported: planner_ready() says 0 and
- * the bots fall back to walking straight and clearing the way.
+ * one replaces it); the main thread polls with the ticket it got. Any map
+ * size the codec holds is planned (width and height up to 2048, depth up to
+ * 256); the search's tables and budgets grow with the map's area.
+ * planner_ready() says 0 until the copy is built, and then the bots walk
+ * straight and clear the way.
  */
 
 #include <Server/Structs/ServerStruct.h>

@@ -194,7 +194,7 @@ enabled = true
 #               ground (0 keeps the walk: no sprint boost)
 #   water_friction 1..30: the water drag's figure (the classic 6)
 #   headshot    0.1..4: what a shot to the head does to its bodies
-#   fall_min, fall_max 0..63: the fall's distance in blocks; from fall_min
+#   fall_min, fall_max 0..255: the fall's distance in blocks; from fall_min
 #               the damage grows to fall_dmg at fall_max (equal: from
 #               fall_min on it takes all of it)
 #   fall_dmg    1..200: the damage at fall_max (100 kills)

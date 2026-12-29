@@ -156,7 +156,7 @@ def solid_masks(vxl, width=512, height=512, depth=64):
     """
     out = []
     p, n = 0, len(vxl)
-    full = (1 << depth) - 1
+    full = (1 << depth) - 1  # any depth: Python's integers are as wide as it takes
     try:
         for _ in range(width * height):
             mask = 0
@@ -183,14 +183,16 @@ def solid_masks(vxl, width=512, height=512, depth=64):
     return out if p == n else None
 
 
-SIDES = (512, 1024)  # the square map sizes the game plays
+SIDES = (512, 1024, 2048)  # the square sizes a VXL of unknown size is tried at
 
 
 def vxl_side(vxl, depth=64):
-    """the side of a square VXL map (512 or 1024), None when the bytes are
-    neither: a VXL carries no size, so the walk that ends exactly at the
-    file's end is the one that names it. The cheap guess first (a 1024 map is
-    four times the columns, so its file is rarely under 4 MB)
+    """the side of a square VXL map (512, 1024 or 2048), None when the
+    bytes are none: a VXL carries no size, so the walk that ends exactly at
+    the file's end is the one that names it. The cheap guess first (a 1024
+    map is four times the columns, so its file is rarely under 4 MB). A map
+    of any other size (any width and height 1..2048, depth up to 256) needs
+    its size given to shape_hash
     """
     order = SIDES if len(vxl) < (4 << 20) else tuple(reversed(SIDES))
     for side in order:
@@ -199,22 +201,33 @@ def vxl_side(vxl, depth=64):
     return None
 
 
-def shape_hash(vxl):
+def shape_hash(vxl, width=None, height=None, depth=64):
     """the map's shape as 64 lowercase hex digits, None for bytes that are
-    not a VXL of a size the game plays (512 or 1024 a side, `vxl_side`)
+    not a VXL of that size
 
-    SHA-256 of every column's solid cells as 8 little-endian bytes, in the
-    file's order (`solid_masks`). Two files of one map give the same digest
-    however they were spanned, and the server sends it in HELLOINFO as
-    "map_shape" (common/maphash/maphash.h): that walk and this one must stay
-    identical, so the maps repository's shapes.json and the server list's
-    lookups agree
+    With no width and height the VXL is tried as a square map of 512, 1024
+    or 2048 a side (`vxl_side`); give the real size for any other (the
+    server knows it: the map's `map_size`).
+
+    SHA-256 of every column's solid cells, in the file's order
+    (`solid_masks`), each column as ceil(depth / 64) words of 8 little-endian
+    bytes, the lowest cells first: one word for a map up to 64 deep, so a
+    classic map keeps the digest it always had. Two files of one map give the
+    same digest however they were spanned, and the server sends it in
+    HELLOINFO as "map_shape" (common/maphash/maphash.h): that walk and this
+    one must stay identical, so the maps repository's shapes.json and the
+    server list's lookups agree
     """
-    side = vxl_side(vxl)
-    if side is None:
+    if width is None or height is None:
+        side = vxl_side(vxl, depth)
+        if side is None:
+            return None
+        width = height = side
+    masks = solid_masks(vxl, width, height, depth)
+    if masks is None:
         return None
-    masks = solid_masks(vxl, side, side)
+    words = (depth + 63) // 64
     h = hashlib.sha256()
     for m in masks:
-        h.update(m.to_bytes(8, "little"))
+        h.update(m.to_bytes(8 * words, "little"))
     return h.hexdigest()

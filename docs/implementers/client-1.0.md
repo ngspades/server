@@ -116,7 +116,7 @@ packets are kept for accounts later.
 ### 3.3 The map (§7)
 
 1. `GameStateHeader` is a `map` of properties: `map-name`, `map-size`
-   (`x,y,z`: `512,512,64` or `1024,1024,64`, depth always 64), `map-bytes`, and **`map-format`**: `vxl` or `ngmap`. Trust
+   (`x,y,z`: any size of the codec, x and y 1 to 2048 and not necessarily equal, z 1 to 256: `512,512,64`, `1024,1024,128`, `2048,2048,128`…; size the map from it and refuse a size outside those limits), `map-bytes`, and **`map-format`**: `vxl` or `ngmap`. Trust
    that key, not what you asked for, because the server falls back to VXL when
    it cannot encode ngmap.
 2. Append every `MapData` fragment.
@@ -136,7 +136,10 @@ packets are kept for accounts later.
 
 **Our client** (`proto10_world.c`, `network_load_map_ngmap`) loads both formats
 through the same VXL loader and logs the format, size, download and decode
-times. Only 512 × 512 × 64 maps are accepted.
+times. The size comes from `map-size`; no size is assumed (the codec's
+limits are 2048 × 2048 × 256, and a position past 1024 uses the wide compact
+trajectory of §12.7, revision 1.4). A VXL transfer (the fallback) holds up to
+255 deep; deeper maps arrive as ngmap only.
 
 ### 3.4 Joining (§10)
 

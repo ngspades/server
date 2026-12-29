@@ -28,8 +28,11 @@
 #include <stdint.h>
 #include <string.h>
 
-/* the hash needs one bit a cell and a 64-bit integer a column */
-#define MAPHASH_DEPTH_MAX 64
+/* the hash needs one bit a cell: a column is ceil(d / 64) 64-bit words (one
+   up to 64 deep, so every classic map's hash is what it always was), up
+   to the codec's deepest map */
+#define MAPHASH_DEPTH_MAX 256
+#define MAPHASH_WORDS_MAX 4
 
 typedef struct
 {
@@ -166,6 +169,28 @@ static inline void maphash_column(maphash_sha256_t* ctx, uint64_t mask)
     maphash_sha256_update(ctx, bytes, sizeof bytes);
 }
 
+/* a column of n words (bit z of word z / 64 for cell z, the bits past the
+   depth 0): each 8 bytes little-endian, the lowest word first */
+static inline void maphash_column_words(maphash_sha256_t* ctx, const uint64_t* words, int n)
+{
+    for (int k = 0; k < n; k++) {
+        maphash_column(ctx, words[k]);
+    }
+}
+
+/* the cells from..to-1 solid in a column's words */
+static inline void maphash_set_run(uint64_t* mask, int from, int to)
+{
+    for (int k = 0; k < MAPHASH_WORDS_MAX; k++) {
+        int lo = from - 64 * k, hi = to - 64 * k;
+        lo     = lo < 0 ? 0 : lo;
+        hi     = hi > 64 ? 64 : hi;
+        if (lo < hi) {
+            mask[k] |= maphash_low_bits(hi) & ~maphash_low_bits(lo);
+        }
+    }
+}
+
 /* the digest as 64 lowercase hex digits and the NUL */
 static inline void maphash_hex(maphash_sha256_t* ctx, char hex_out[65])
 {
@@ -180,7 +205,7 @@ static inline void maphash_hex(maphash_sha256_t* ctx, char hex_out[65])
 }
 
 /*
- * The shape hash of a VXL of w x h x d cells (d 1..64) into hex_out (65
+ * The shape hash of a VXL of w x h x d cells (d 1..MAPHASH_DEPTH_MAX) into hex_out (65
  * bytes: 64 lowercase hex digits and the NUL). 0, or -1 for bytes that are
  * not a VXL of that size, a depth the hash cannot hold, or a column whose
  * span walk leaves the file (untrusted input: every read is bounds checked).
@@ -198,11 +223,11 @@ static inline int maphash_shape(const uint8_t* vxl, size_t len, int w, int h, in
     }
     maphash_sha256_t ctx;
     maphash_sha256_init(&ctx);
-    const uint64_t full    = maphash_low_bits(d);
+    const int      words   = (d + 63) / 64;
     size_t         p       = 0;
     size_t         columns = (size_t) w * (size_t) h;
     for (size_t c = 0; c < columns; c++) {
-        uint64_t mask = 0;
+        uint64_t mask[MAPHASH_WORDS_MAX] = {0, 0, 0, 0};
         for (;;) {
             if (p > len || len - p < 4) {
                 return -1;
@@ -213,7 +238,7 @@ static inline int maphash_shape(const uint8_t* vxl, size_t len, int w, int h, in
                 return -1;
             }
             if (n == 0) {
-                mask |= full & ~maphash_low_bits((int) s);
+                maphash_set_run(mask, (int) s, d);
                 p += 4 * ((size_t) e + 2 - s);
                 break;
             }
@@ -228,12 +253,12 @@ static inline int maphash_shape(const uint8_t* vxl, size_t len, int w, int h, in
             if (a > (unsigned) d) {
                 return -1;
             }
-            mask |= maphash_low_bits((int) a) & ~maphash_low_bits((int) s);
+            maphash_set_run(mask, (int) s, (int) a);
         }
         if (p > len) {
             return -1;
         }
-        maphash_column(&ctx, mask);
+        maphash_column_words(&ctx, mask, words);
     }
     /* a file that walks to its exact end is a VXL of this size */
     if (p != len) {

@@ -327,7 +327,7 @@ static const char* _world_why(server_t* server, player_t* player, uint8_t action
         /* block_action_build logged the precise reason just before */
         return player->blocks == 0 ? "no-blocks" : "see-block-event";
     }
-    if (action == BLOCKACTION_DESTROY_ONE && c.z >= 62) {
+    if (action == BLOCKACTION_DESTROY_ONE && c.z >= map_water_z(&server->s_map.map)) {
         return "indestructible";
     }
     if (gamemode_player_rules(server, player) & GM_RULE_NO_DESTROY) {

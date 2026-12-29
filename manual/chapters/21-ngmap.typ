@@ -153,8 +153,9 @@ Honesty about the price, since the codec is not free:
   summary — port or link the codec, and test against real maps.
 - *Hard limits.* At most 2048 x 2048 x 256, the size of a Voxlap (Voxed)
   map; coloured voxels capped at 64 million, 128 million in a map deeper than
-  64. The depth above 64 is for tools: on the wire it stays at 64, which is
-  all the server and the clients play.
+  64. The server plays and sends every size up to that limit (a VXL
+  fallback only up to 255 deep: a span's bytes are 8 bit); the 0.75 profile
+  stays at 512 x 512 x 64.
 
 == Using it
 

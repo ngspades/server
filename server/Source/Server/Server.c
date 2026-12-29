@@ -259,11 +259,29 @@ static void server_init(server_t* srv,
     TOMLH_GET_INT_ARRAY(spawn2, b_start, "start", 3, start_default, 0);
     TOMLH_GET_INT_ARRAY(spawn2, b_end, "end", 3, end_default, 0);
 
-    if (profile_is_075() && (map_size[0] != 512 || map_size[1] != 512)) {
-        LOG_WARNING("Map '%s' is %dx%d: the 0.75 profile plays 512 x 512 maps only", srv->map_name, map_size[0],
-                    map_size[1]);
-        evt_log(NULL, "map", "action=refused why=size_075 name=%s size=%dx%d", srv->map_name, map_size[0],
-                map_size[1]);
+    /* what the codec holds (common/ngmap/ngmap.h): any width and height 1 to
+       2048 and any depth 1 to 256; a toml with another size is a typo that
+       would otherwise fail deep inside the loader */
+    if (map_size[0] < 1 || map_size[0] > NGMAP_MAX_WIDTH || map_size[1] < 1 || map_size[1] > NGMAP_MAX_HEIGHT ||
+        map_size[2] < 1 || map_size[2] > NGMAP_MAX_DEPTH)
+    {
+        LOG_ERROR("Map '%s' has map_size [%d, %d, %d]: width and height are 1 to %d and depth 1 to %d", srv->map_name,
+                  map_size[0], map_size[1], map_size[2], NGMAP_MAX_WIDTH, NGMAP_MAX_DEPTH);
+        evt_log(NULL, "map", "action=refused why=size name=%s size=%dx%dx%d", srv->map_name, map_size[0],
+                map_size[1], map_size[2]);
+        toml_free(parsed);
+        srv->running = 0;
+        return;
+    }
+
+    /* the 0.75 wire carries no map size: a client takes every map for the
+       classic 512 x 512 x 64 and would read any other as garbage */
+    if (profile_is_075() && (map_size[0] != 512 || map_size[1] != 512 || map_size[2] != 64)) {
+        LOG_ERROR("Map '%s' is %dx%dx%d: the 0.75 profile plays 512 x 512 x 64 maps only (start without --profile 075 "
+                  "for other sizes: protocol 1.0 sends the size)",
+                  srv->map_name, map_size[0], map_size[1], map_size[2]);
+        evt_log(NULL, "map", "action=refused why=size_075 name=%s size=%dx%dx%d", srv->map_name, map_size[0],
+                map_size[1], map_size[2]);
         toml_free(parsed);
         srv->running = 0;
         return;

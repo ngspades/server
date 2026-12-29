@@ -19,7 +19,7 @@
 
 /* The colour of the top visible block of a column at z, shaded by its
    height so the relief reads (0 is the sky). The water layer (the bottom
-   one, z 63 on a 64 deep map) keeps its own colour: shading it only made
+   one, z 63 on a 64 deep map, z size_z - 1 in general) keeps its own colour: shading it only made
    the sea black. */
 static void _preview_shade(uint8_t out[3], const uint8_t* colour, int z, int depth)
 {
@@ -44,7 +44,7 @@ void map_preview_make(server_t* server, map_store_t* map)
 {
     map_preview_free(server);
     int w = map->size_x, h = map->size_y, d = map->size_z;
-    if (!map_store_live(map) || w <= 0 || h <= 0 || d <= 0 || d > 64) {
+    if (!map_store_live(map) || w <= 0 || h <= 0 || d <= 0) {
         return;
     }
     uint64_t at = get_real_nanos();
@@ -89,10 +89,13 @@ void map_preview_make(server_t* server, map_store_t* map)
         }
         for (int x = 0; x < w; x++) {
             int px = px_of_col[x];
-            if (px < 0 || map_column(map, x, y) == 0) {
+            if (px < 0) {
                 continue;
             }
-            int      top    = map_top(map, x, y);
+            int top = map_top(map, x, y);
+            if (!map_solid(map, x, y, top)) {
+                continue; /* no solid cell: map_top says 0 */
+            }
             uint32_t c      = map_color(map, x, y, top);
             uint8_t  bgr[3] = {(uint8_t) c, (uint8_t) (c >> 8), (uint8_t) (c >> 16)};
             _preview_shade(rgb + 3 * ((size_t) py * PREVIEW_SIZE + (size_t) px), bgr, top, d);

@@ -11,60 +11,75 @@
 #include <string.h>
 
 /* ------------------------------------------------------------------ */
-/* The planner's copy of the map: a 64 bit word per column            */
+/* The planner's copy of the map: ceil(depth / 64) words per column  */
 /* ------------------------------------------------------------------ */
 
 static uint64_t* cols;
-static int       size_x, size_y;
+static int       size_x, size_y, size_z;
+static int       words; /* 64 bit words a column takes: ceil(size_z / 64) */
 static int       refresh_at; /* the next column planner_refresh copies */
 /* a new map's copy is built a slice per tick (planner_refresh): built at
-   once it took 20-36 ms of a tick on a 512 map */
-#define PLANNER_BUILD_SLICE 16384
+   once it took 20-36 ms of a tick on a 512 map. The slice grows with the
+   map's area (a 2048 map is built over about two seconds) */
+#define PLANNER_BUILD_SLICE_MIN 16384
+static size_t build_slice = PLANNER_BUILD_SLICE_MIN;
 static int      build_at = -1; /* the next column to build, -1 when built */
 static uint64_t build_began;
 
 /* taken for reading by a search, for writing when the copy is rebuilt */
 static pthread_rwlock_t map_lock = PTHREAD_RWLOCK_INITIALIZER;
 
-/* a column's solid cells at once (map_column): a call per cell took 58 ms
-   for a 512 map, on the tick when the map changes */
-static uint64_t _column_of(map_store_t* map, int x, int y)
+/* a column's solid cells at once (map_column_words): a call per cell took
+   58 ms for a 512 map, on the tick when the map changes */
+static void _column_of(map_store_t* map, int x, int y, uint64_t* out)
 {
-    return map_column(map, x, y);
+    map_column_words(map, x, y, out);
 }
 
-static uint64_t _col(int x, int y)
+static void _store_column(size_t index, const uint64_t* w)
 {
-    return __atomic_load_n(&cols[(size_t) y * size_x + x], __ATOMIC_RELAXED);
+    for (int k = 0; k < words; k++) {
+        __atomic_store_n(&cols[index * words + k], w[k], __ATOMIC_RELAXED);
+    }
+}
+
+static uint64_t _col(int x, int y, int z)
+{
+    return __atomic_load_n(&cols[((size_t) y * size_x + x) * words + (z >> 6)], __ATOMIC_RELAXED);
 }
 
 /* outside the map: solid (nobody walks off it); above the top: air; the
-   bottom layer (63, the water) is always solid in the data */
+   bottom layer (size_z - 1, the water) is always solid in the data */
 static int _solid(int x, int y, int z)
 {
     if (z < 0) {
         return 0;
     }
-    if (z >= 64 || x < 0 || y < 0 || x >= size_x || y >= size_y) {
+    if (z >= size_z || x < 0 || y < 0 || x >= size_x || y >= size_y) {
         return 1;
     }
-    return (int) ((_col(x, y) >> z) & 1);
+    return (int) ((_col(x, y, z) >> (z & 63)) & 1);
 }
 
 /* the smallest solid z of the column: its top surface */
 static int _top(int x, int y)
 {
-    uint64_t w = _col(x, y);
-    return w ? __builtin_ctzll(w) : 63;
+    for (int k = 0; k < words; k++) {
+        uint64_t w = _col(x, y, k * 64);
+        if (w) {
+            return k * 64 + __builtin_ctzll(w);
+        }
+    }
+    return size_z - 1;
 }
 
 void planner_cell(server_t* server, int x, int y, int z)
 {
-    if (cols == NULL || x < 0 || y < 0 || z < 0 || x >= size_x || y >= size_y || z >= 64) {
+    if (cols == NULL || x < 0 || y < 0 || z < 0 || x >= size_x || y >= size_y || z >= size_z) {
         return;
     }
-    uint64_t  bit = 1ULL << z;
-    uint64_t* w   = &cols[(size_t) y * size_x + x];
+    uint64_t  bit = 1ULL << (z & 63);
+    uint64_t* w   = &cols[((size_t) y * size_x + x) * words + (z >> 6)];
     if (map_solid(&server->s_map.map, (uint16_t) x, (uint16_t) y, (uint16_t) z)) {
         __atomic_fetch_or(w, bit, __ATOMIC_RELAXED);
     } else {
@@ -81,13 +96,14 @@ void planner_refresh(server_t* server, int n)
     }
     size_t total = (size_t) size_x * size_y;
     if (build_at >= 0) {
-        size_t end = (size_t) build_at + PLANNER_BUILD_SLICE;
+        size_t end = (size_t) build_at + build_slice;
         if (end > total) {
             end = total;
         }
+        uint64_t w[MAP_COLUMN_WORDS_MAX];
         for (size_t i = (size_t) build_at; i < end; i++) {
-            __atomic_store_n(&cols[i], _column_of(&server->s_map.map, (int) (i % size_x), (int) (i / size_x)),
-                             __ATOMIC_RELAXED);
+            _column_of(&server->s_map.map, (int) (i % size_x), (int) (i / size_x), w);
+            _store_column(i, w);
         }
         build_at = end >= total ? -1 : (int) end;
         if (build_at < 0) {
@@ -95,10 +111,15 @@ void planner_refresh(server_t* server, int n)
         }
         return;
     }
+    /* the safety net's pace grows with the area too: the same round time
+       as on a 512 map would take minutes on a 2048 one */
+    size_t scale = total / ((size_t) 512 * 512);
+    n *= scale > 1 ? (int) scale : 1;
+    uint64_t w[MAP_COLUMN_WORDS_MAX];
     for (int k = 0; k < n; k++) {
         size_t i = (size_t) refresh_at;
-        __atomic_store_n(&cols[i], _column_of(&server->s_map.map, (int) (i % size_x), (int) (i / size_x)),
-                         __ATOMIC_RELAXED);
+        _column_of(&server->s_map.map, (int) (i % size_x), (int) (i / size_x), w);
+        _store_column(i, w);
         refresh_at = (int) ((i + 1) % total);
     }
 }
@@ -107,22 +128,29 @@ void planner_refresh(server_t* server, int n)
 /* The search (only ever run on the planner thread)                   */
 /* ------------------------------------------------------------------ */
 
-#define NAV_TABLE      (1 << 17) /* nodes a search may touch */
-#define NAV_EXPAND_MAX 40000     /* nodes it may expand (2Fort base to base: ~10000) */
+/* nodes a search may touch and may expand (2Fort base to base: ~10000): the
+   budgets grow with the map's area, from 1 << 17 and 40000 on a map of 512
+   by 512 or less to 1 << 19 and 160000 on 2048 by 2048, so a way across a
+   big map is not cut short at its first part every time */
+#define NAV_TABLE_MIN      (1 << 17)
+#define NAV_EXPAND_MIN     40000
+static uint32_t NAV_TABLE      = NAV_TABLE_MIN;
+static int      NAV_EXPAND_MAX = NAV_EXPAND_MIN;
+static int      nav_shift      = 47; /* 64 - log2(NAV_TABLE) */
 #define NAV_DROP_MAX   6         /* deeper drops hurt (Physics.c fall damage) */
 
 static struct
 {
-    uint64_t key[NAV_TABLE]; /* 0 empty, else 1 + x | y << 16 | z << 32 */
+    uint64_t* key; /* 0 empty, else 1 + x | y << 16 | z << 32 */
     /* the search that wrote the slot: one of an older search reads as
-       empty, so a search does not clear the 1 MB key table first */
-    uint32_t gen[NAV_TABLE];
-    float    g[NAV_TABLE];
-    int32_t  parent[NAV_TABLE];
-    uint8_t  act[NAV_TABLE];
-    uint8_t  closed[NAV_TABLE];
-    int32_t  heap[NAV_TABLE];
-    float    heap_f[NAV_TABLE];
+       empty, so a search does not clear the key table first */
+    uint32_t* gen;
+    float*    g;
+    int32_t*  parent;
+    uint8_t*  act;
+    uint8_t*  closed;
+    int32_t*  heap;
+    float*    heap_f;
     int      heap_n;
     int      used;
     int      ban[3];
@@ -153,14 +181,14 @@ static uint32_t nav_gen; /* this search's number (nav.gen) */
 static int32_t _nav_slot(int x, int y, int z)
 {
     uint64_t key = _nav_key(x, y, z);
-    uint32_t h   = (uint32_t) ((key * 0x9E3779B97F4A7C15ULL) >> 47) & (NAV_TABLE - 1);
+    uint32_t h   = (uint32_t) ((key * 0x9E3779B97F4A7C15ULL) >> nav_shift) & (NAV_TABLE - 1);
     while (nav.gen[h] == nav_gen && nav.key[h] != 0) {
         if (nav.key[h] == key) {
             return (int32_t) h;
         }
         h = (h + 1) & (NAV_TABLE - 1);
     }
-    if (nav.used >= NAV_TABLE * 3 / 4) {
+    if ((uint32_t) nav.used >= NAV_TABLE * 3 / 4) {
         return -1;
     }
     nav.used++;
@@ -234,7 +262,7 @@ static int _editable(int x, int y, int z)
 }
 
 /* the cells over floor f the spade must open, -1 when it cannot (the dig is
-   refused at 62 and below, and on cells nobody may edit) */
+   refused at the water layers, and on cells nobody may edit) */
 static int _dig_cost(int x, int y, int f)
 {
     int n = 0;
@@ -242,7 +270,7 @@ static int _dig_cost(int x, int y, int f)
         if (!_solid(x, y, z)) {
             continue;
         }
-        if (z < 1 || z >= 62 || !_editable(x, y, z)) {
+        if (z < 1 || z >= size_z - 2 || !_editable(x, y, z)) {
             return -1;
         }
         n++;
@@ -347,7 +375,7 @@ static float _h(int x, int y, int z, int gx, int gy, int gz)
 
 static void _offer(int x, int y, int z, int32_t from, uint8_t act, float cost, int gx, int gy, int gz)
 {
-    if ((act == NAV_DIG && nav.nodig) || (nav.deadly_water && z >= 63)) {
+    if ((act == NAV_DIG && nav.nodig) || (nav.deadly_water && z >= size_z - 1)) {
         return;
     }
     if (x == nav.ban[0] && y == nav.ban[1] && z == nav.ban[2]) {
@@ -400,8 +428,8 @@ static void _expand_plan(int32_t cur, int blocks, int gx, int gy, int gz)
     static const int dirs[8][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}, {1, 1}, {1, -1}, {-1, 1}, {-1, -1}};
     int              x, y, f;
     _nav_unkey(nav.key[cur], &x, &y, &f);
-    int     wz     = 63;
-    int     lowest = 61; /* the deepest cell a block may go in */
+    int     wz     = size_z - 1;
+    int     lowest = size_z - 3; /* the deepest cell a block may go in */
     uint8_t wet    = f >= wz;
     uint8_t head   = !_solid(x, y, f - 4); /* room to jump */
     /* a Miner's cube dig clears the roof over its head as it digs a step up */
@@ -527,7 +555,7 @@ static void _search(const plan_request_t* rq, plan_result_t* out)
     }
     if (++nav_gen == 0) {
         /* wrapped after 4 billion searches: start the numbers over */
-        memset(nav.gen, 0, sizeof(nav.gen));
+        memset(nav.gen, 0, (size_t) NAV_TABLE * sizeof(*nav.gen));
         nav_gen = 1;
     }
     nav.used    = 0;
@@ -669,6 +697,53 @@ static void* _planner_thread(void* unused)
     return NULL;
 }
 
+/* the search's tables for `table` slots (a power of two) and `expand` nodes
+   to expand; the planner thread is not searching (map_lock held for
+   writing). 1 when they are there */
+static int _nav_alloc(uint32_t table, int expand)
+{
+    free(nav.key);
+    free(nav.gen);
+    free(nav.g);
+    free(nav.parent);
+    free(nav.act);
+    free(nav.closed);
+    free(nav.heap);
+    free(nav.heap_f);
+    nav.key    = (uint64_t*) calloc(table, sizeof(uint64_t));
+    nav.gen    = (uint32_t*) calloc(table, sizeof(uint32_t));
+    nav.g      = (float*) calloc(table, sizeof(float));
+    nav.parent = (int32_t*) calloc(table, sizeof(int32_t));
+    nav.act    = (uint8_t*) calloc(table, 1);
+    nav.closed = (uint8_t*) calloc(table, 1);
+    nav.heap   = (int32_t*) calloc(table, sizeof(int32_t));
+    nav.heap_f = (float*) calloc(table, sizeof(float));
+    nav_gen    = 0;
+    if (!nav.key || !nav.gen || !nav.g || !nav.parent || !nav.act || !nav.closed || !nav.heap || !nav.heap_f) {
+        free(nav.key);
+        free(nav.gen);
+        free(nav.g);
+        free(nav.parent);
+        free(nav.act);
+        free(nav.closed);
+        free(nav.heap);
+        free(nav.heap_f);
+        nav.key = NULL;
+        nav.gen = NULL;
+        nav.g = NULL;
+        nav.parent = NULL;
+        nav.act = NULL;
+        nav.closed = NULL;
+        nav.heap = NULL;
+        nav.heap_f = NULL;
+        return 0;
+    }
+    NAV_TABLE      = table;
+    nav_shift      = 64 - __builtin_ctz(table);
+    NAV_EXPAND_MAX = expand;
+    return 1;
+}
+
 void planner_map_loaded(server_t* server)
 {
     map_store_t* map   = &server->s_map.map;
@@ -678,20 +753,34 @@ void planner_map_loaded(server_t* server)
     free(cols);
     cols  = NULL;
     ready = 0;
-    if (map->size_z != 64) {
-        LOG_WARNING("Bot planner: maps %u cells deep are not supported (64), bots walk without plans", map->size_z);
-    } else {
+    {
         size_x     = map->size_x;
         size_y     = map->size_y;
+        size_z     = map->size_z;
+        words      = map_column_words_count(map);
         refresh_at = 0;
-        /* zeroed (all air) until its slices are built: no plan is asked for
-           before ready */
-        cols = (uint64_t*) calloc((size_t) size_x * size_y, sizeof(uint64_t));
-        if (cols == NULL) {
-            LOG_ERROR("Bot planner: out of memory for a %dx%d map", size_x, size_y);
+        size_t total = (size_t) size_x * size_y;
+        size_t scale = total / ((size_t) 512 * 512);
+        scale        = scale < 1 ? 1 : scale > 16 ? 16 : scale;
+        build_slice  = total / 128 > PLANNER_BUILD_SLICE_MIN ? total / 128 : PLANNER_BUILD_SLICE_MIN;
+        /* the search tables: a power of two for the hash, up to 4 times
+           the classic map's (1 << 19 slots, about 16 MiB) */
+        uint32_t table = NAV_TABLE_MIN;
+        while (table < NAV_TABLE_MIN * scale && table < (1u << 19)) {
+            table <<= 1;
+        }
+        if (!_nav_alloc(table, NAV_EXPAND_MIN * (int) (scale > 4 ? 4 : scale))) {
+            LOG_ERROR("Bot planner: out of memory for the search tables");
         } else {
-            build_at    = 0;
-            build_began = begin;
+            /* zeroed (all air) until its slices are built: no plan is asked
+               for before ready */
+            cols = (uint64_t*) calloc(total * (size_t) words, sizeof(uint64_t));
+            if (cols == NULL) {
+                LOG_ERROR("Bot planner: out of memory for a %dx%dx%d map", size_x, size_y, size_z);
+            } else {
+                build_at    = 0;
+                build_began = begin;
+            }
         }
     }
     pthread_rwlock_unlock(&map_lock);
@@ -715,7 +804,7 @@ static void _planner_built(void)
         started_thread = 1;
     }
     LOG_INFO("Bot planner: ready (map copy built over %.0f ms, %d columns a tick)",
-             (double) (get_real_nanos() - build_began) / (double) NANO_IN_MILLI, PLANNER_BUILD_SLICE);
+             (double) (get_real_nanos() - build_began) / (double) NANO_IN_MILLI, (int) build_slice);
 }
 
 int planner_ready(void)

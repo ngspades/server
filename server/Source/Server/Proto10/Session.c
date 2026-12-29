@@ -66,9 +66,6 @@
    it costs no CPU (docs/map-memory.md) */
 #define P10_NGMAP_SERVED 100
 
-/* the deepest map sent as ngmap: the codec holds 256, but the clients out
-   there refuse a stream deeper than 64 */
-#define P10_NGMAP_WIRE_DEPTH 64
 /* encodings kept: the stored stream, and one made after its edit log
    overflowed */
 #define P10_NGMAP_CACHE_SLOTS 4
@@ -464,14 +461,47 @@ static void _raw_release(map_store_t* raw)
 
 static uint8_t* _vxl_of(map_store_t* map, size_t* size)
 {
-    /* map_store_write_bound: the old bound, size_z / 2 bytes per column,
-       is smaller than real maps (Gridwar writes 11.5 MB into its 8 MB and
-       the heap overflow crashed the server on the next join). malloc, not
-       calloc: only the written pages get touched */
-    uint8_t* vxl = (uint8_t*) malloc(map_store_write_bound(map));
-    if (vxl != NULL) {
-        *size = map_store_write(map, vxl);
+    /* The buffer grows with what is written. map_store_write_bound, the most
+       a map can take, is 4 GiB on 2048 by 2048 by 128 and a real map is a
+       tenth of that (the old bound, size_z / 2 bytes per column, was
+       smaller than real maps: Gridwar writes 11.5 MB into its 8 MB and the
+       heap overflow crashed the server on the next join). A VXL's span
+       bytes are 8 bit: no VXL of a map deeper than VXLWRITE_DEPTH_MAX. */
+    if (map->size_z > VXLWRITE_DEPTH_MAX) {
+        return NULL;
     }
+    const size_t column_max = VXLWRITE_COLUMN_MAX(map->size_z);
+    const size_t bound      = map_store_write_bound(map);
+    size_t       cap        = (size_t) map->size_x * map->size_y * 24 + column_max;
+    if (cap > bound) {
+        cap = bound;
+    }
+    uint8_t* vxl = (uint8_t*) malloc(cap);
+    if (vxl == NULL) {
+        return NULL;
+    }
+    struct vxlwrite writer;
+    if (!vxlwrite_begin(&writer, &map->vxl)) {
+        free(vxl);
+        return NULL;
+    }
+    size_t used = 0;
+    while (!vxlwrite_done(&writer)) {
+        if (cap - used < column_max) {
+            size_t   more = cap + cap / 2 + column_max;
+            uint8_t* grown = (uint8_t*) realloc(vxl, more > bound ? bound : more);
+            if (grown == NULL) {
+                free(vxl);
+                vxlwrite_end(&writer);
+                return NULL;
+            }
+            vxl = grown;
+            cap = more > bound ? bound : more;
+        }
+        used += vxlwrite_column(&writer, vxl + used);
+    }
+    vxlwrite_end(&writer);
+    *size = used;
     return vxl;
 }
 
@@ -721,7 +751,7 @@ static void _start_map_transfer(server_t* server, player_t* player)
     /* of the client's mapQuality only the version it reads counts: every 1.0
        join is ngmap at the served quality, VXL only for a map ngmap cannot
        hold */
-    if (map->size_x > NGMAP_MAX_WIDTH || map->size_y > NGMAP_MAX_HEIGHT || map->size_z > P10_NGMAP_WIRE_DEPTH) {
+    if (map->size_x > NGMAP_MAX_WIDTH || map->size_y > NGMAP_MAX_HEIGHT || map->size_z > NGMAP_MAX_DEPTH) {
         if (!_begin_vxl(server, player, "map_too_large_for_ngmap")) {
             _kick(player, "Server out of memory while preparing the map");
         }

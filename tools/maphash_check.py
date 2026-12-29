@@ -106,6 +106,57 @@ def _as_vxl(path, tmp):
     return out
 
 
+def synthetic_vxl(width, height, depth, seed):
+    """a VXL of random columns, and the solid cells (as ints) it should read
+    back as: the walk on maps deeper than 64 has no real map to check
+    against (the maps repository has none), so the file is built here from
+    runs of solid cells, each one a span whose top cells carry colours"""
+    import random
+    rnd = random.Random(seed)
+    out, masks = bytearray(), []
+    for _ in range(width * height):
+        cuts = sorted(rnd.sample(range(0, depth + 1), rnd.choice([0, 2, 2, 4, 6])))
+        runs = list(zip(cuts[0::2], cuts[1::2]))
+        if depth > 255:
+            # a span's bytes are 8 bit: "air down to the bottom" (S = depth)
+            # cannot be written, so every column ends in a run to the bottom
+            runs = [(s, e) for s, e in runs if e < depth - 1]
+            runs.append((runs[-1][1] + 1 if runs else 0, depth))
+        mask, prev = 0, 0
+        for k, (s, e) in enumerate(runs):
+            last = k == len(runs) - 1 and e == depth
+            mask |= ((1 << e) - 1) & ~((1 << s) - 1)
+            if last:
+                out += bytes([0, s, s, prev]) + b"\x20\x40\x60\x7f"
+                prev = depth
+            else:
+                out += bytes([e - s + 1, s, e - 1, prev]) + b"\x20\x40\x60\x7f" * (e - s)
+                prev = e
+        if prev != depth or not runs:
+            out += bytes([0, depth, depth - 1, prev])
+        masks.append(mask)
+    return bytes(out), masks
+
+
+def synthetic_checks(driver, tmp):
+    """C and Python agree on maps of any depth up to 256, and a map up to
+    64 deep keeps the one 8 byte word a column that every digest was made of"""
+    failures = 0
+    for width, height, depth in ((7, 5, 64), (7, 5, 65), (9, 4, 128), (6, 6, 200), (5, 5, 256), (3, 11, 33)):
+        vxl, want_masks = synthetic_vxl(width, height, depth, depth * 31 + width)
+        path = os.path.join(tmp, "synthetic-%d.vxl" % depth)
+        with open(path, "wb") as fh:
+            fh.write(vxl)
+        got_masks = maplib.solid_masks(vxl, width, height, depth)
+        py = maplib.shape_hash(vxl, width, height, depth)
+        c = c_hash(driver, path, (width, height, depth))
+        ok = got_masks == want_masks and py is not None and py == c
+        failures += 0 if ok else 1
+        print("%s synthetic %dx%dx%-3d %s%s" % ("PASS" if ok else "FAIL", width, height, depth, c,
+                                                "" if ok else " (python %s)" % py))
+    return failures
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--maps", default=os.path.join(ROOT, "server", "Resources", "maps"),
@@ -125,12 +176,15 @@ def main():
             dims = dims_of(os.path.join(args.maps, name), name)
             with open(path, "rb") as fh:
                 data = fh.read()
-            want = maplib.shape_hash(data)
+            want = maplib.shape_hash(data, *dims)
             got = c_hash(driver, path, dims)
             ok = want is not None and want == got
             failures += 0 if ok else 1
             print("%s %-22s %s%s" % ("PASS" if ok else "FAIL", name, got,
                                      "" if ok else " (python %s)" % want))
+
+        print("maps deeper than 64:")
+        failures += synthetic_checks(driver, tmp)
 
         # a quality 100 ngmap keeps every cell, so it must keep the digest
         print("quality 100 ngmap round trips:")
@@ -150,8 +204,8 @@ def main():
             decoded_path = os.path.join(tmp, name + ".vxl")
             with open(decoded_path, "wb") as fh:
                 fh.write(decoded)
-            want = maplib.shape_hash(vxl)
-            py = maplib.shape_hash(decoded)
+            want = maplib.shape_hash(vxl, *dims)
+            py = maplib.shape_hash(decoded, *dims)
             got = c_hash(driver, decoded_path, dims)
             ok = want is not None and want == py == got
             failures += 0 if ok else 1

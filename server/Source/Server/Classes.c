@@ -580,7 +580,7 @@ int classes_gun_breaks(server_t* server, player_t* player)
 int classes_cell_diggable(server_t* server, int x, int y, int z)
 {
     map_store_t* map = &server->s_map.map;
-    return x >= 0 && y >= 0 && z >= 0 && x < map->size_x && y < map->size_y && z < 62 &&
+    return x >= 0 && y >= 0 && z >= 0 && x < map->size_x && y < map->size_y && z < map_water_z(map) &&
            map_solid(map, x, y, z) && gamemode_cell_editable(server, x, y, z);
 }
 
@@ -594,7 +594,7 @@ void classes_check_shell(server_t* server, int cx, int cy, int cz, int r)
                     continue;
                 }
                 vector3i_t n = {x, y, z};
-                if (z < 62 && valid_pos_v3i(server, n) && map_solid(&server->s_map.map, x, y, z)) {
+                if (z < map_water_z(&server->s_map.map) && valid_pos_v3i(server, n) && map_solid(&server->s_map.map, x, y, z)) {
                     check_node(server, n);
                 }
             }

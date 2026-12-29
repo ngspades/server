@@ -424,7 +424,7 @@ void physics_box_clip_move(server_t* server, player_t* player, physics_t* physic
     }
 
     player->airborne = 1;
-    player->wade     = pos->z > GAME_WADE_Z;
+    player->wade     = pos->z > GAME_WADE_Z_OF(server->s_map.map.size_z);
 
     if (corners_blocked(server, pos->x - hw, pos->x + hw, pos->y - hw, pos->y + hw, nz + span)) {
         if (vel->z >= 0) {

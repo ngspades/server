@@ -38,8 +38,10 @@
    (docs/protocol-1.0.md 6.2). Without it the server sends version 1 */
 #define P10_MAP_QUALITY_V2 128
 /* revision 1.3: Player Entities carry all three weapon slots filled
-   (weapon[2] is the gear, below) */
-#define P10_VERSION_MINOR 3
+   (weapon[2] is the gear, below). Revision 1.4: maps of any size the codec
+   holds (map-size up to 2048 x 2048 x 256) and the wide compact trajectory
+   (docs/protocol-1.0.md 12.7) */
+#define P10_VERSION_MINOR 4
 #define P10_GREETING_MAGIC "Hello"
 
 typedef enum {
@@ -266,6 +268,12 @@ typedef enum {
        writes it for an item asking for it when every value fits (else the
        float Player form), the decoder returns it as P10_TRAJ_PLAYER */
     P10_TRAJ_PLAYER_COMPACT,
+    /* revision 1.4: the same in 19 bytes with x and y in 24 bits, for a map
+       wider than 1024 (docs/protocol-1.0.md 12.7). Asked for as
+       P10_TRAJ_PLAYER_COMPACT too: the encoder picks the narrow form when
+       every value fits it, this one when only x and y do not, the floats
+       when neither; the decoder returns P10_TRAJ_PLAYER for both */
+    P10_TRAJ_PLAYER_COMPACT_WIDE,
     P10_TRAJ_COUNT
 } p10_trajectory_type;
 

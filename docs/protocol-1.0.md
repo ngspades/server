@@ -21,7 +21,7 @@ copied, not just read: the primitive codec in section 4 is complete.
 
 ## 0. Coverage: what we have, what is missing
 
-The state of the code on 2026-10-29 (protocol revision 1.3), checked in
+The state of the code on 2026-10-29 (protocol revision 1.4), checked in
 `common/proto10/`, `server/Source/Server/Proto10/` and the client's `proto10*.c`,
 not only in this document. Keep it in step: a change that implements one of
 the gaps below moves its row from 0.2 to 0.1 in the same commit.
@@ -786,15 +786,16 @@ data arrives:
 | --- | --- | --- |
 | `map-name` | `Pinpoint` | |
 | `map-format` | `ngmap` or `vxl` | how to decode the `MapData` stream (7.5) |
-| `map-size` | `512,512,64` or `1024,1024,64` | `x,y,z` in the server's order: `x` and `y` are the two horizontal axes, `z` the 64 deep height (the server writes the map store's `size_x,size_y,size_z`). Our server sends 512 x 512 or 1024 x 1024 maps; our client accepts only those two square sizes with depth 64 and refuses anything else before decoding or caching |
+| `map-size` | `512,512,64`, `2048,1024,128`, … | `x,y,z` in the server's order: `x` and `y` are the two horizontal axes, `z` the height (the server writes the map store's `size_x,size_y,size_z`). **Any size the codec holds: x and y 1 to 2048 (not necessarily equal), z 1 to 256** (`NGMAP_MAX_WIDTH/HEIGHT/DEPTH`). A client must size its map from this and refuse a size outside those limits before decoding or caching. The sizes the maps repository and the generator make are 512, 1024 and 2048 a side, 64 or 128 deep. The 0.75/0.76 profile carries no size and plays 512 x 512 x 64 only (a bigger map is refused at start with a log line, never sent) |
 | `map-bytes` | `1834211` | total stream size, for a progress bar (optional) |
 | `map-crc32` | `3f2a91c7` | CRC32 (zlib's) of the exact `MapData` stream, 8 hex digits, and the client's cache key with `map-bytes` (optional: a server that sends none never gets an answer) |
 
 `map-format` is `ngmap` on our server, whatever `mapQuality` said: the map's
 stored stream at quality 100 (the maps repository's `.ngmap`, or the map's
 encoding made once at load and kept), sent as it is, the cells changed since
-the load following as `TerrainUpdate`. It is `vxl` only for a map above
-ngmap's limits or an encoding that failed. The reference server followed
+the load following as `TerrainUpdate`. It is `vxl` only for an encoding
+that failed (a VXL's span bytes are 8 bit: a map deeper than 255 is ngmap
+only, there is no VXL fallback for it). The reference server followed
 the rule of 6.2 (`vxl` for 0, `ngmap` at that quality for 1..100).
 
 **A client that already holds the stream** answers the header with the
@@ -934,8 +935,9 @@ the entry above for its own 64 voxels (z, and the terminating byte, count from
 the top of that slice; the last slice may be shorter). Everything else is
 unchanged, and a map up to 64 deep gives the same bytes as before. Decoders
 that only know 64 refuse the header, so a server must not send such a stream
-to a 1.0 client. This is for tools: the server and the client still play maps
-64 deep.
+to a client that does not take `map-size` up to 256 deep. Our server and
+client play every size of the codec (section 7.1): width and height 1 to
+2048, depth 1 to 256.
 
 Colour section: the map is cut into 8×8×8 cells. Only voxels that can be
 seen (solid with at least one empty neighbour) need a colour, and cells
@@ -1690,7 +1692,7 @@ Ours add (decimal string arguments):
 | S→C | `match-player <player> <kills> <deaths> <assists> <stat>` | to everyone when a match ends (every mode, `gamemode_match_won`), one per player in a team, before `match-end`: its figures for the match and the mode's own one (`stat`, named by `match-end`; 0 when the mode has none) |
 | S→C | `match-end <team1\|team2\|draw> <score1> <score2> <seconds> <countdown> <stat> <next>` | to everyone after the `match-player` lines: the result, the team scores, the match's length, the seconds until the next map loads (the server reloads then; nothing scores meanwhile), the mode's column (`captures`: CTF, ngCTF, Babel; `hill`: seconds on the hill, koth; `none`) and the next map's name (`-` unknown). The client shows the summary until the countdown ends (the client's `matchsummary.c`); a client reads up to 8 parts of a command |
 | S→C | `vote-start <seconds> <count>` | right after `match-end`, when the rotation has at least two maps besides the one just played: the next map's vote is open for `seconds` (the summary is then 14 s longer: `match-end`'s countdown says so, and `next` is `-`), `count` (1..5) options follow |
-| S→C | `vote-map <index> <name> <size> <percent>` | one per option, after `vote-start`: the map's folder name, its side in blocks (512 or 1024) and the share (0..100) of the matches this server has played that were on it (the data folder's `map-stats.txt`) |
+| S→C | `vote-map <index> <name> <size> <percent>` | one per option, after `vote-start`: the map's folder name, its width in blocks (the toml's first `map_size`, 1 to 2048) and the share (0..100) of the matches this server has played that were on it (the data folder's `map-stats.txt`) |
 | S→C | `vote-tally <votes0> [<votes1> ...]` | the votes each option has, one number per option: after the options and to everyone at every change |
 | C→S | `vote <index>` | a human's vote (spectators too, bots never), 0-based; the last one counts; refused when no vote is open or the index is out of range (`EVT mapvote action=refused`) |
 | S→C | `vote-result <index>` | the vote closed `MAP_VOTE_RESULT_SECONDS` (3) before the next map loads: the winner, the most voted (a tie or no vote draws at random among the tied or all options); `-1` when the map could not be loaded (the rotation goes on). The server loads it next (`server_force_map`) |
@@ -1772,9 +1774,9 @@ section 0 says what of the reference is still unused.
 - Connect magic: keep `0x08101919` (the selector in section 2).
 - `protocolName`: `"WorldOfSpades 1.0"`. The server accepts exactly this
   name; `"WorldOfSpades 0.1"` gets `ProtocolMismatch`.
-- `majorVersion`/`minorVersion` carry the protocol revision (currently 1.3:
-  the jetpack bits of 12.4, the compact trajectory of 12.7 and the three
-  weapon slots of 8.4), no longer the client build. They are
+- `majorVersion`/`minorVersion` carry the protocol revision (currently 1.4:
+  the jetpack bits of 12.4, the compact trajectory of 12.7 and its wide form
+  for maps wider than 1024, and the three weapon slots of 8.4), no longer the client build. They are
   **informational**: the server logs them and our master shows them, but
   negotiates nothing on them. The game has not been released, so there is
   no older 1.0 client to keep working: every 1.0 peer speaks the whole
@@ -2676,14 +2678,24 @@ sends, and a Player item is 39-40 bytes, 37 of them the trajectory: nine
 | yaw | `i16` | euler.z * 32767 / pi |
 | parent | `varint` | when bit 7 is set |
 
+**Wide form (revision 1.4).** A body past x or y 1023.98 (a map wider than
+1024, up to the codec's 2048) does not fit the `u16`s. `PlayerCompactWide`
+(6, `P10_TRAJ_PLAYER_COMPACT_WIDE`) is the same layout with origin x and y
+as **`u24`** (little-endian, position * 64, 0 to 262143.98): 19 bytes instead
+of 37. The encoder asked for a compact trajectory writes type 5 when every
+value fits it, else type 6 when only x and y do not, else the float Player
+form. A decoder returns both as an ordinary `Player` trajectory. Nothing else
+changes, so a map up to 1024 wide sends the same bytes as before.
+
 Roll (euler.y) is not carried: a player's is always 0. The decoder hands
 the trajectory on as an ordinary `Player` one, so nothing past the codec
 knows the form exists.
 
 **Who gets it.** Every 1.0 peer (12.1): the server converts every body's
 trajectory (`_compact` in `Proto10/Bridge.c`). The encoder falls back to the
-float Player form when a value does not fit (a map past 1024, a velocity
-past 32, a roll), so the request is always safe. Clients send their own
+float Player form when a value does not fit (a velocity past 32, a roll, a
+coordinate past 262143), so the request is always safe. A map wider than
+1024 uses the wide form below. Clients send their own
 trajectory in floats: the server validates movement with it. A 0.75/0.76
 connection never meets any of this.
 

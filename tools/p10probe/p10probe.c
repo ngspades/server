@@ -15,6 +15,7 @@
 #include <enet/enet.h>
 #include <ngmap/ngmap.h>
 #include <proto10/codec.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,6 +76,16 @@ static void set_text(char* out, size_t size, const char* fmt, ...)
     va_start(ap, fmt);
     vsnprintf(out, size, fmt, ap);
     va_end(ap);
+}
+
+/* P10PROBE_SLOW=<n>: every map wait is n times as long (a 2048 x 2048 map's
+   zlib version is made in 10 s or more, and the checks of 10 s are for the
+   classic sizes) */
+static double slow_factor(void)
+{
+    const char* v = getenv("P10PROBE_SLOW");
+    double      f = v != NULL ? atof(v) : 1.0;
+    return f >= 1.0 ? f : 1.0;
 }
 
 static int remaining_ms(double deadline)
@@ -298,6 +309,52 @@ static void send_client_certificate(conn_t* c)
 
 /* Walks every column of a VXL: a stream that ends exactly after the last
    column is a real map, not just bytes of the right size. */
+/* Blocking work (decoding a 2048 x 2048 map takes seconds) on a thread while
+   this one keeps the connection alive: a peer that does not answer for 30 s
+   is dropped, which is what a client that decodes on its network thread
+   would meet */
+struct served_work {
+    void (*fn)(void*);
+    void*       arg;
+    volatile int done;
+};
+
+static void* served_main(void* p)
+{
+    struct served_work* w = (struct served_work*) p;
+    w->fn(w->arg);
+    __atomic_store_n(&w->done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void run_served(conn_t* c, void (*fn)(void*), void* arg)
+{
+    struct served_work w = {fn, arg, 0};
+    pthread_t          t;
+    if (pthread_create(&t, NULL, served_main, &w) != 0) {
+        fn(arg);
+        return;
+    }
+    while (!__atomic_load_n(&w.done, __ATOMIC_ACQUIRE)) {
+        conn_poll(c, now_s() + 0.05, NULL);
+    }
+    pthread_join(t, NULL);
+}
+
+struct decode_job {
+    const uint8_t* stream;
+    size_t         total;
+    uint8_t*       vxl;
+    size_t         vxl_size;
+    int            w, h, dp, err;
+};
+
+static void decode_job_run(void* p)
+{
+    struct decode_job* j = (struct decode_job*) p;
+    j->err               = ngmap_decode(j->stream, j->total, &j->vxl, &j->vxl_size, &j->w, &j->h, &j->dp);
+}
+
 static int vxl_valid(const uint8_t* v, size_t size, unsigned sx, unsigned sy)
 {
     size_t pos = 0;
@@ -405,7 +462,7 @@ static void run_join(result_t* res, const char* want_format)
 
     /* GameStateHeader: the four keys milestone 2 promises (7.1); ngmap may
        first be encoded in the background (1-2 s on a big map) */
-    if (!expect_packet(&c, 8.0, &p, "GameStateHeader", o, os)) {
+    if (!expect_packet(&c, 8.0 * slow_factor(), &p, "GameStateHeader", o, os)) {
         conn_close(&c);
         return;
     }
@@ -454,7 +511,7 @@ static void run_join(result_t* res, const char* want_format)
     size_t   cap = 1u << 20, total = 0;
     uint8_t* stream = (uint8_t*) malloc(cap);
     int      fragments = 0, others = 0, done = 0;
-    double   deadline  = now_s() + 10.0;
+    double   deadline  = now_s() + 10.0 * slow_factor();
     while (stream != NULL && !done) {
         int rc = conn_poll(&c, deadline, &p);
         if (rc != 1) {
@@ -524,8 +581,11 @@ static void run_join(result_t* res, const char* want_format)
     g_map_version     = 0;
     if (strcmp(map_format, "ngmap") == 0) {
         g_map_version = ngmap_version(stream, total);
-        int w = 0, h = 0, dp = 0;
-        int err = ngmap_decode(stream, total, &vxl, &vxl_size, &w, &h, &dp);
+        struct decode_job job = {stream, total, NULL, 0, 0, 0, 0, 0};
+        run_served(&c, decode_job_run, &job);
+        vxl      = job.vxl;
+        vxl_size = job.vxl_size;
+        int w = job.w, h = job.h, dp = job.dp, err = job.err;
         if (err != NGMAP_OK) {
             set_text(o, os, "ngmap stream (%zu bytes) does not decode: %s", total, ngmap_strerror(err));
             free(stream);
@@ -564,7 +624,7 @@ static void run_join(result_t* res, const char* want_format)
     p10_encode_empty(&w, P10_PKT_MAP_DATA_ACKNOWLEDGE);
     conn_send(&c, ack, w.size);
 
-    if (!expect_packet(&c, 3.0, &p, "GameStateFinal", o, os)) {
+    if (!expect_packet(&c, 3.0 * slow_factor(), &p, "GameStateFinal", o, os)) {
         conn_close(&c);
         return;
     }
@@ -605,7 +665,7 @@ static void run_join(result_t* res, const char* want_format)
             ok = 0;
         } else {
             double took = now_s() - t0;
-            res->pass   = took < 10.0;
+            res->pass   = took < 10.0 * slow_factor();
             set_text(o, os,
                      "map %s %ux%ux%u %s, %zu bytes in %d fragments (+%d other), VXL %zu bytes; "
                      "final: %u entities, %u players, props [%s]; header after %.2f s, %.2f s",

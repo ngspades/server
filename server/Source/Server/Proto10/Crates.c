@@ -25,7 +25,8 @@
 #define CRATE_LIFETIME   120
 #define CRATE_REACH      1.5f  /* a player's middle this near takes it */
 /* the heat map: where players died lately, in cells of HEAT_CELL x
-   HEAT_CELL columns (64 x 64 of them cover a 1536 map), each death 1,
+   HEAT_CELL columns at least (64 x 64 of them cover a 1536 map; a wider
+   map's cells grow to cover it, 32 on 2048), each death 1,
    halved every HEAT_HALF seconds; a hot spot's crate lands round the cell's
    mean death within HEAT_SCATTER */
 #define HEAT_CELL        24
@@ -90,9 +91,14 @@ static const gm_crate_rule_t* _crate_rule(server_t* server)
 }
 
 /* a death warms its cell (any death: a fall in a fight is the fight's) */
-static void _crate_heat_add(float x, float y)
+static void _crate_heat_add(const map_store_t* map, float x, float y)
 {
-    int cx = (int) floorf(x / HEAT_CELL), cy = (int) floorf(y / HEAT_CELL);
+    int side = map->size_x > map->size_y ? map->size_x : map->size_y;
+    int cell = (side + HEAT_GRID - 1) / HEAT_GRID;
+    if (cell < HEAT_CELL) {
+        cell = HEAT_CELL;
+    }
+    int cx = (int) floorf(x / (float) cell), cy = (int) floorf(y / (float) cell);
     if (cx < 0 || cy < 0 || cx >= HEAT_GRID || cy >= HEAT_GRID) {
         return;
     }
@@ -276,7 +282,7 @@ void crates_on_kill(server_t* server, player_t* killer, player_t* victim)
     if (profile_is_075()) {
         return;
     }
-    _crate_heat_add(victim->movement.position.x, victim->movement.position.y);
+    _crate_heat_add(&server->s_map.map, victim->movement.position.x, victim->movement.position.y);
     if (killer == NULL || killer == victim || killer->team == victim->team) {
         return;
     }

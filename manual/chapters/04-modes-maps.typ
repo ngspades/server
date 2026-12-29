@@ -52,7 +52,7 @@ Start with `ngspades-server --preset koth`, or set `[server] preset = "koth"`. A
 A map is a folder under `Resources/maps/` named for the map, holding files of the same name. This section is about the files; how protocol 1.0 turns one of them into the stream a joining player receives is in "How a map reaches a joining player", below, and what that stream (ngmap) contains is right after it. The measured cost of keeping and sending maps is a different note: #ch("18-map-memory")[Map memory].
 
 #fields((
-  ("<Name>.vxl", "file", "The map in the classic VXL format (512 x 512 x 64; 1024 x 1024 on 1.0). Or `<Name>.ngmap`, the compressed format protocol 1.0 sends; a folder with only an ngmap is unpacked beside itself at start."),
+  ("<Name>.vxl", "file", "The map in the classic VXL format (512 x 512 x 64 on 0.75; on 1.0 any size up to 2048 x 2048 x 255 that its `map_size` says). Or `<Name>.ngmap`, the compressed format protocol 1.0 sends; a folder with only an ngmap is unpacked beside itself at start."),
   ("<Name>.toml", "file", "Metadata: `[map] modes = [...]`, `author`, `fog_color`, `map_size`, `capture_limit`, and `[spawnpoints]` with `team1` and `team2` rectangles."),
   ("<Name>.txt", "file", "Optional pyspades metadata (extensions: water damage, boundary damage, arena gates and spawns, protected sectors, intel and tent positions). The server reads it itself and never runs Python."),
 ))

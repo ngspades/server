@@ -27,7 +27,7 @@ One binary, two profiles. The profile decides which protocol the server speaks a
   [Default game port (UDP)], [32887], [32897],
   [Data folder], [the root], [`data-075/` in the root],
   [Players], [up to 128], [up to 32],
-  [Maps], [512 x 512 or 1024 x 1024], [512 x 512],
+  [Maps], [any size up to 2048 x 2048 x 256 (512, 1024 and 2048 a side, 64 or 128 deep, are the ones the generator makes)], [512 x 512 x 64],
   [Game modes], [capture the flag (two flavours), team deathmatch, king of the hill, territory control, zombies, arena, Plant the Bomb, Babel, creative, and Lua modes], [capture the flag, territory control and Babel, and Lua modes that declare 0.75 support],
   [Extras], [classes, perks (jetpack, sentry, machine gun, landmines, dynamite), vehicles, squads, supply crates, the time of day and the weather], [none of the 1.0 inventions; ZeroSpades' extensions instead (damage markers, pings, flashlight, day and night...)],
   [Join], [a 1.0 client only; a vanilla client is refused with "wrong protocol"], [a 0.75 or 0.76 client only],
@@ -42,7 +42,7 @@ The two profiles run side by side on one machine: they use different ports, conf
 == What it does that other servers do not
 
 - *Bots* are real players on the server: ordinary player entries with no network peer, with difficulty levels, roles and objectives (chapter #ch("05-bots")[Bots]).
-- *Maps* are kept as a bitset and sent as a stored `ngmap` file: a map already on the player's disk costs 0 bytes to join. Up to 1024 x 1024. How the format works and how the stream reaches a joiner is #ch("04-modes-maps")[in Game modes and maps].
+- *Maps* are kept as a bitset and sent as a stored `ngmap` file: a map already on the player's disk costs 0 bytes to join. Up to 2048 x 2048 x 256, not necessarily square. How the format works and how the stream reaches a joiner is #ch("04-modes-maps")[in Game modes and maps].
 - *Network*: each player gets its own packet, each body as a delta against what that player last saw, at a rate that falls with distance. Enemies past the fog are not sent at all.
 - *Plugins* in Lua change anything from a mechanic to a whole game mode, in a sandbox (chapters 9 to 14).
 - *Browsers* join over WebRTC on the same server, and a host can give friends a six-letter join code.

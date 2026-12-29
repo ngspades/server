@@ -209,3 +209,40 @@ same. The bytes are libvxl_write's, the same a 0.75 client got.
 
 Left (phase 6, optional): a column's floor and top by bit scans where the
 bots and the physics walk columns, and the collapse check by columns.
+
+## Any map size (width and height up to 2048, depth up to 256)
+
+The server loads, plays, sends and bot-plays every size the ngmap codec
+holds (`common/ngmap/ngmap.h`: `NGMAP_MAX_WIDTH`/`HEIGHT` 2048,
+`NGMAP_MAX_DEPTH` 256), not only 512 and 1024 at 64 deep, and the sides need
+not be equal. `[map] map_size = [x, y, z]` in the map's toml is checked at
+load against those limits; a map outside them is refused with a log line.
+What scales with the size, and what it costs:
+
+| what | size |
+|---|---|
+| libvxl's solid bitset | width x height x depth bits: 4 MiB at 512 x 512 x 128, 32 MiB at 2048 x 2048 x 64, **64 MiB at 2048 x 2048 x 128**, 128 MiB at 2048 x 2048 x 256 (the dense 4 bytes a cell the first libmapvxl used would be 2 and 4 GiB) |
+| libvxl's colours | 8 bytes for each cell that touches the air, in its 16 x 16 column chunk |
+| the bots' planner copy (`BotPlanner.c`) | ceil(depth / 64) words of 8 bytes a column: 2 MiB at 512 x 512 x 64, 64 MiB at 2048 x 2048 x 128; built a slice of columns a tick (a 2048 map in about 2 s) |
+| the planner's search tables | 16 MiB (key, generation, cost, parent, heap) from 1024 x 1024 up, 4 MiB at 512 x 512 and under; the budget is 40 000 expanded nodes up to 512 x 512 and 160 000 from 1024 x 1024 |
+| the collapse check (`Nodes.c`) | one bit a cell, allocated when the first block falls: as the bitset |
+| a map transfer | the stored ngmap as it is (18.8 MB at 2048 x 2048 x 128); the ngmap/VXL encoder works on a copy of the map (the bitset and the colours again, `_raw_copy`) and a VXL written for it grows with what is written (a 2048 x 2048 x 128 map is 69 MB of VXL) |
+
+The VXL formats (the 0.75 profile, protocol 1.0's `vxl` fallback) hold at
+most 255 deep: a span's bytes are 8 bit. A map 256 deep is ngmap only.
+
+Measured on an Apple M4 (2026-12-29), release build, `--bots 12`, the map
+loaded from its `.ngmap` (mapgen's world, seed 1, `maxrss` from
+`/usr/bin/time -l`, the settled footprint from `footprint`):
+
+| map | to "Server started" | peak resident | settled footprint |
+|---|---|---|---|
+| Busan_Port 512 x 512 x 64 | 0.6 s | 93 MB (98 before) | 32 MB |
+| 1024 x 1024 x 64 | 0.6 s | 157 MB | 94 MB |
+| 1024 x 1024 x 128 | 0.8 s | 155 MB | 95 MB |
+| 2048 x 2048 x 64 | 1.6 s | 479 MB | 329 MB |
+| 2048 x 2048 x 128 | 2.5 s | 584 MB | 335 MB |
+
+At 2048 x 2048 x 128 a joiner gets 18.8 MB (ngmap v2) or 21.8 MB (v1, made
+once on a thread: 10 s there); a map with only a VXL is encoded on a thread
+(6 s) and its VXL fallback takes 5 s to write and compress.
