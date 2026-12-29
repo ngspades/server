@@ -42,7 +42,7 @@
 #define MAPS_BASE_DEFAULT "https://raw.githubusercontent.com/ngspades/maps/main/"
 /* map_load refuses more than 512 x 512 x 32 x 8 bytes; the repository's
    largest is ~12 MB (an ngmap is a seventh of it) */
-#define MAP_VXL_MAX  (64L * 1024 * 1024)
+#define MAP_VXL_MAX  (256L * 1024 * 1024)
 #define MAP_TEXT_MAX (1024L * 1024)
 /* tools/map_aliases.py writes it; every name of every map, so a few hundred
    KB, and 4 MB is already far more than it can be */
@@ -320,7 +320,8 @@ static int _check_toml(const char* path, int size[3], char* why, size_t why_size
         snprintf(why, why_size, "toml without [map] or [spawnpoints]");
         return 0;
     }
-    if (size[0] < 1 || size[0] > 4096 || size[1] < 1 || size[1] > 4096 || size[2] < 1 || size[2] > 256) {
+    if (size[0] < 1 || size[0] > NGMAP_MAX_WIDTH || size[1] < 1 || size[1] > NGMAP_MAX_HEIGHT || size[2] < 1 ||
+        size[2] > NGMAP_MAX_DEPTH) {
         snprintf(why, why_size, "map_size %d x %d x %d", size[0], size[1], size[2]);
         return 0;
     }
