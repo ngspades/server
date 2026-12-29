@@ -12,7 +12,7 @@ One binary, two profiles:
 
 - **protocol 1.0** (the default): the game as ngspades plays it,
   with classes, perks, vehicles, squads, the time of day and the weather,
-  1024 x 1024 maps and up to 128 players.
+  maps up to 2048 x 2048 and up to 128 players.
 - **0.75** (`--profile 075`): the classic Ace of Spades 0.75 game, for the
   original clients and their forks (OpenSpades, BetterSpades, ZeroSpades...),
   with the community's protocol extensions.
@@ -43,7 +43,7 @@ their lists change.
 | **Bot players** | server-side bots with difficulty levels, objectives and roles ([docs/bots.md](docs/bots.md)) | no | no |
 | **Browsers** | WebRTC, next to the UDP players | no | no |
 | **Remote administration** | a remote console for tools ([docs/rcon.md](docs/rcon.md)), off until a long password is set | the server console and in-game commands | an SSH console, an IRC bot, a JSON status server |
-| **Maps** | up to 1024 x 1024; the maps of the rotation it lacks are downloaded from [ngspades/maps](https://github.com/ngspades/maps) | 512 x 512 | 512 x 512, with map metadata and extensions |
+| **Maps** | any size up to 2048 x 2048 x 256 (width and height 1 to 2048, depth 1 to 256); the maps of the rotation it lacks are downloaded from [ngspades/maps](https://github.com/ngspades/maps) | 512 x 512 | 512 x 512, with map metadata and extensions |
 | **Players** | up to 128 (protocol 1.0), 32 on 0.75 | 32 | 32 |
 | **Master list** | yes | yes | yes |
 | **Packaging** | one static binary per platform, Docker image from scratch | Docker | Python package, Docker |

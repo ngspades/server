@@ -26,7 +26,7 @@ could collide is separate:
   [Data folder], [the root], [`data-075/` in the root],
   [Game port], [32887 UDP], [32897 UDP],
   [Players], [up to 128], [up to 32 (the 0.75 wire's limit)],
-  [Maps], [512 x 512 and 1024 x 1024], [512 x 512],
+  [Maps], [any size up to 2048 x 2048 x 256], [512 x 512 x 64 only (its wire carries no size; a bigger map is refused at start)],
   [Connects accepted], [protocol 1.0 handshakes only], [connect data 3 (0.75) and 4 (0.76) only],
 )
 

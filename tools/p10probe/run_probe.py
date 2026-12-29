@@ -125,6 +125,11 @@ def main():
     ap.add_argument("--server", default=DEFAULT_SERVER, help="server binary")
     ap.add_argument("--probe", default=DEFAULT_PROBE, help="p10probe binary")
     ap.add_argument("--out", help="directory for the server logs (default: a temp dir)")
+    ap.add_argument("--map", help="play this map in every scenario (default: the server's own pick, "
+                    "Creative_Flat for the VXL handshake); the map's size is whatever its toml says")
+    ap.add_argument("--maps-dir", help="a folder with extra maps (the server's --maps-dir)")
+    ap.add_argument("--bots", help="bots at start (the server's --bots)")
+    ap.add_argument("--gamemode", help="the server's --gamemode with --map (a small map does not suit ngctf)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.probe):
@@ -138,7 +143,16 @@ def main():
     code = 0
     for name in names:
         extra = VXL_SERVER if name == "handshake" else ([], {})
-        code |= run_scenario(args, out, name, *extra)
+        extra_args, extra_env = list(extra[0]), dict(extra[1])
+        if args.map:
+            # the handshake scenario still wants the VXL path (a failed encode)
+            mode = args.gamemode or ("creative" if name == "handshake" else None)
+            extra_args = ["--map", args.map] + (["--gamemode", mode] if mode else [])
+        if args.maps_dir:
+            extra_args += ["--maps-dir", os.path.abspath(args.maps_dir)]
+        if args.bots:
+            extra_args += ["--bots", args.bots]
+        code |= run_scenario(args, out, name, extra_args, extra_env)
     sys.exit(1 if code else 0)
 
 
